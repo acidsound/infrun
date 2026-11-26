@@ -1,0 +1,360 @@
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
+import { sharedUniforms, updateSharedUniforms } from './shaders/SharedUniforms.js';
+import { PhysicalSunsetSky } from './shaders/PhysicalSunsetSky.js';
+import { createPBRMaterials } from './materials/PBRMaterials.js';
+import { AtmosphereParticles } from './shaders/AtmosphereParticles.js';
+import { TrailSpline } from './world/TrailSpline.js';
+import { TerrainChunkManager } from './world/TerrainChunkManager.js';
+import { FoliageManager } from './world/FoliageManager.js';
+import { LandmarksManager } from './world/LandmarksManager.js';
+import { MigratoryBirds } from './world/MigratoryBirds.js';
+import { PacerCharacter } from './entities/PacerCharacter.js';
+import { PacerAI } from './entities/PacerAI.js';
+import { LocomotionController } from './xr/LocomotionController.js';
+import { VRGlanceHUD } from './xr/VRGlanceHUD.js';
+import { SoundscapeEngine } from './audio/SoundscapeEngine.js';
+import { TiltShiftPostProcess } from './post/TiltShiftPostProcess.js';
+
+const canvas = document.getElementById('app');
+const btnVR = document.getElementById('btn-vr');
+const btnAuto = document.getElementById('btn-auto');
+const btnAudio = document.getElementById('btn-audio');
+const btnBgm = document.getElementById('btn-bgm');
+const btnNextTheme = document.getElementById('btn-next-theme');
+const btnMusic = document.getElementById('btn-music');
+const btnMusicReset = document.getElementById('btn-music-reset');
+const inputAudio = document.getElementById('input-audio');
+const statsMetricsEl = document.getElementById('stats-metrics');
+const zoneNameEl = document.getElementById('zone-name');
+
+// 1. Renderer & Scene
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping; // Handled in TiltShiftPostProcess on desktop
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2('#bf8d60', 0.0085);
+
+const cameraRig = new THREE.Group();
+scene.add(cameraRig);
+
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(0, CONFIG.LOCOMOTION.eyeHeight, 0);
+cameraRig.add(camera);
+
+const tiltShiftPost = new TiltShiftPostProcess(renderer, window.innerWidth, window.innerHeight);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  tiltShiftPost.setSize(window.innerWidth, window.innerHeight);
+});
+
+// 2. Physical Sky, PMREM Environment Map & Gritty Lovingly Lit Golden-Hour Lighting
+const physicalSky = new PhysicalSunsetSky();
+const envMap = physicalSky.bakeEnvironment(renderer);
+scene.environment = envMap;
+scene.add(physicalSky.mesh);
+
+const hemiLight = new THREE.HemisphereLight('#e5c199', '#3d4530', 1.28);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight('#ffdfa6', 2.95);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 95;
+const shadowExtent = 22;
+sunLight.shadow.camera.left = -shadowExtent;
+sunLight.shadow.camera.right = shadowExtent;
+sunLight.shadow.camera.top = shadowExtent;
+sunLight.shadow.camera.bottom = -shadowExtent;
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.03;
+scene.add(sunLight);
+scene.add(sunLight.target);
+
+// 3. PBR World Subsystems
+const materials = createPBRMaterials(envMap);
+const trailSpline = new TrailSpline();
+const foliageManager = new FoliageManager(scene, trailSpline, materials);
+const landmarksManager = new LandmarksManager(scene, trailSpline, materials);
+const terrainManager = new TerrainChunkManager(scene, trailSpline, materials, {
+  onChunkSpawn: (info) => {
+    foliageManager.spawnChunk(info);
+    landmarksManager.spawnChunk(info);
+  },
+  onChunkRecycle: (idx) => {
+    foliageManager.recycleChunk(idx);
+    landmarksManager.recycleChunk(idx);
+  },
+});
+
+const atmosphereParticles = new AtmosphereParticles(scene);
+const migratoryBirds = new MigratoryBirds(scene);
+const soundscape = new SoundscapeEngine();
+
+const pacerCharacter = new PacerCharacter(scene);
+const pacerAI = new PacerAI(pacerCharacter, trailSpline, {
+  onStep: (pacerPos) => {
+    const st = locomotion.getState();
+    soundscape.triggerPacerStep(pacerPos, st.worldPos, st.forwardXZ);
+  },
+  onBeckonStart: (pacerPos) => {
+    const st = locomotion.getState();
+    soundscape.triggerPacerBeckon(pacerPos, st.worldPos, st.forwardXZ);
+  },
+});
+
+const locomotion = new LocomotionController(cameraRig, camera, trailSpline, renderer, {
+  onPlayerStep: (surfaceType, speedNorm) => {
+    soundscape.triggerPlayerStep(surfaceType, speedNorm);
+  },
+});
+
+const vrGlanceHUD = new VRGlanceHUD(cameraRig);
+terrainManager.update(0);
+
+// 4. WebXR Session Management
+let currentXRSession = null;
+
+async function initWebXRButton() {
+  if (!navigator.xr) {
+    btnVR.textContent = 'VR Unavailable';
+    btnVR.disabled = true;
+    return;
+  }
+  try {
+    const supported = await navigator.xr.isSessionSupported('immersive-vr');
+    if (supported) {
+      btnVR.textContent = 'Enter VR';
+      btnVR.disabled = false;
+    } else {
+      btnVR.textContent = 'VR Unsupported';
+      btnVR.disabled = true;
+    }
+  } catch {
+    btnVR.textContent = 'VR Unavailable';
+    btnVR.disabled = true;
+  }
+}
+
+btnVR.addEventListener('click', async () => {
+  if (currentXRSession) {
+    await currentXRSession.end();
+    return;
+  }
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor'],
+    });
+    currentXRSession = session;
+    btnVR.textContent = 'Exit VR';
+    btnVR.classList.add('active');
+    session.addEventListener('end', () => {
+      currentXRSession = null;
+      btnVR.textContent = 'Enter VR';
+      btnVR.classList.remove('active');
+    });
+    await renderer.xr.setSession(session);
+  } catch (err) {
+    console.warn('WebXR session failed:', err);
+  }
+});
+
+initWebXRButton();
+
+// 5. Audio & Custom File Controls
+function updateAudioButtonUI() {
+  const on = soundscape.isEnabled();
+  btnAudio.textContent = on ? 'Sound: On' : 'Sound: Off';
+  btnAudio.classList.toggle('active', on);
+}
+
+btnAudio.addEventListener('click', async () => {
+  await soundscape.toggle();
+  updateAudioButtonUI();
+});
+
+btnBgm.addEventListener('click', () => {
+  const on = soundscape.toggleMusic();
+  btnBgm.textContent = on ? 'Music: On' : 'Music: Off';
+  btnBgm.classList.toggle('active', on);
+});
+
+btnNextTheme.addEventListener('click', () => {
+  soundscape.nextTheme();
+});
+
+window.addEventListener('keydown', (e) => {
+  if ((e.code === 'KeyN' || e.key === 'n' || e.key === 'N') && !e.repeat) {
+    soundscape.nextTheme();
+  }
+});
+
+btnAuto.addEventListener('click', () => {
+  locomotion.autoFollow = !locomotion.autoFollow;
+});
+
+btnMusic.addEventListener('click', () => {
+  inputAudio.click();
+});
+
+inputAudio.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  await soundscape.loadCustomAudioFile(file);
+  btnMusicReset.classList.remove('hidden');
+  updateAudioButtonUI();
+});
+
+btnMusicReset.addEventListener('click', () => {
+  soundscape.useProceduralMusic();
+  btnMusicReset.classList.add('hidden');
+});
+
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.glb') || name.endsWith('.gltf')) {
+    await pacerCharacter.loadCustomGLTF(file);
+  } else if (file.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a)$/.test(name)) {
+    await soundscape.loadCustomAudioFile(file);
+    btnMusicReset.classList.remove('hidden');
+    updateAudioButtonUI();
+  }
+});
+
+// 6. Zone Hotkeys (1-3)
+function warpToZone(zoneIndex) {
+  const clamped = THREE.MathUtils.clamp(zoneIndex, 0, 2);
+  const targetS = clamped * CONFIG.BIOMES.zoneLength + 30;
+  trailSpline.ensureGeneratedAhead(targetS);
+  locomotion.warpToSplineS(targetS);
+  pacerAI.resetNearPlayer(targetS);
+  terrainManager.update(targetS);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Digit1') warpToZone(0);
+  if (e.code === 'Digit2') warpToZone(1);
+  if (e.code === 'Digit3') warpToZone(2);
+});
+
+const debugState = {
+  s: 0,
+  speed: 0,
+  pacerState: 'INTRO_PASS',
+  pacerLead: -2.2,
+  pacerLoaded: false,
+  pacerBounds: pacerCharacter.bounds,
+  zoneName: 'Spruce Forest',
+  warpToZone,
+};
+window.__INFRUN_DEBUG__ = debugState;
+
+function getDominantZoneName(w) {
+  const arr = [w.x, w.y, w.z];
+  let maxIdx = 0;
+  for (let i = 1; i < 3; i++) {
+    if (arr[i] > arr[maxIdx]) maxIdx = i;
+  }
+  return CONFIG.BIOMES.names[maxIdx];
+}
+
+// 7. Main Animation Loop
+let lastTime = performance.now() * 0.001;
+let elapsed = 0;
+const cameraWorldPos = new THREE.Vector3();
+const forestFogColor = new THREE.Color('#b68658');
+const ridgeFogColor = new THREE.Color('#c8925e');
+const creekFogColor = new THREE.Color('#a6825c');
+
+renderer.setAnimationLoop(() => {
+  const now = performance.now() * 0.001;
+  const dt = Math.min(0.05, Math.max(0.001, now - lastTime));
+  lastTime = now;
+  elapsed += dt;
+
+  const locoState = locomotion.update(dt, pacerCharacter.group.position);
+  updateSharedUniforms(dt, elapsed, locoState.worldPos, locoState.biomeWeights);
+
+  // Gritty warm atmospheric fog
+  const w = locoState.biomeWeights;
+  scene.fog.color.setRGB(
+    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z,
+    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z,
+    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z
+  );
+  scene.fog.density = sharedUniforms.uHazeDensity.value * 0.78;
+
+  // Texel-snapped directional shadow frustum following player
+  const sunDir = sharedUniforms.uSunDir.value;
+  const texelSize = (shadowExtent * 2) / 1024;
+  const snapX = Math.round(locoState.worldPos.x / texelSize) * texelSize;
+  const snapZ = Math.round(locoState.worldPos.z / texelSize) * texelSize;
+  sunLight.target.position.set(snapX, locoState.worldPos.y, snapZ - 10);
+  sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 55);
+
+  terrainManager.update(locoState.s);
+  atmosphereParticles.update();
+  migratoryBirds.update(elapsed, locoState.worldPos);
+
+  const pacerInfo = pacerAI.update(dt, locoState.s, locoState.speed);
+
+  soundscape.update(dt, {
+    speed: locoState.speed,
+    windStrength: sharedUniforms.uWindStrength.value,
+    biomeWeights: locoState.biomeWeights,
+  });
+
+  camera.getWorldPosition(cameraWorldPos);
+  physicalSky.update(cameraWorldPos);
+
+  const speedKmh = locoState.speed * 3.6;
+  vrGlanceHUD.update(dt, camera, {
+    speedKmh,
+    distanceKm: locoState.distanceKm,
+    isPresenting: renderer.xr.isPresenting,
+  });
+
+  const zoneName = getDominantZoneName(locoState.biomeWeights);
+  statsMetricsEl.textContent = `${speedKmh.toFixed(1)} km/h · ${locoState.distanceKm.toFixed(2)} km`;
+  zoneNameEl.textContent = locoState.autoFollow ? `${zoneName} · Auto` : zoneName;
+  btnAuto.textContent = locoState.autoFollow ? 'Auto: On' : 'Auto: Off';
+  btnAuto.classList.toggle('active', locoState.autoFollow);
+  const themeInfo = soundscape.getCurrentTheme();
+  btnNextTheme.textContent = `${themeInfo.index + 1}/10 ${themeInfo.genre}`;
+
+  debugState.s = locoState.s;
+  debugState.speed = locoState.speed;
+  debugState.pacerState = pacerInfo.state;
+  debugState.pacerLead = pacerInfo.lead;
+  debugState.pacerLoaded = pacerInfo.loaded;
+  debugState.pacerBounds = pacerCharacter.bounds;
+  debugState.zoneName = zoneName;
+  debugState.autoFollow = locoState.autoFollow;
+
+  if (renderer.xr.isPresenting) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.render(scene, camera);
+  } else {
+    renderer.toneMapping = THREE.NoToneMapping;
+    tiltShiftPost.render(scene, camera, elapsed, sharedUniforms.uSunDir.value);
+  }
+});

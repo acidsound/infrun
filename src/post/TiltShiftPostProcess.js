@@ -1,0 +1,228 @@
+import * as THREE from 'three';
+
+/**
+ * Optimized single-pass post-processing:
+ * 1. Fast 12-tap Depth-Aware Scheimpflug Tilt-Shift lens blur
+ * 2. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
+ * 3. Soft 6-tap Optical Highlight Bloom
+ * 4. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
+ */
+export class TiltShiftPostProcess {
+  constructor(renderer, width, height) {
+    this.renderer = renderer;
+    const dpr = renderer.getPixelRatio();
+    const w = Math.max(1, Math.floor(width * dpr));
+    const h = Math.max(1, Math.floor(height * dpr));
+
+    const depthTexture = new THREE.DepthTexture(w, h);
+    depthTexture.format = THREE.DepthFormat;
+    depthTexture.type = THREE.UnsignedIntType;
+    depthTexture.minFilter = THREE.NearestFilter;
+    depthTexture.magFilter = THREE.NearestFilter;
+
+    this.rt = new THREE.WebGLRenderTarget(w, h, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+      depthTexture,
+    });
+
+    this.postScene = new THREE.Scene();
+    this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    this._sunWorld = new THREE.Vector3();
+    this._camFwd = new THREE.Vector3();
+
+    this.material = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tColor: { value: this.rt.texture },
+        tDepth: { value: depthTexture },
+        uTexelSize: { value: new THREE.Vector2(1 / w, 1 / h) },
+        uCameraNear: { value: 0.1 },
+        uCameraFar: { value: 1000.0 },
+        uTime: { value: 0.0 },
+        uSunScreenPos: { value: new THREE.Vector2(0.5, 0.55) },
+        uSunVisibility: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tColor;
+        uniform sampler2D tDepth;
+        uniform vec2 uTexelSize;
+        uniform float uCameraNear;
+        uniform float uCameraFar;
+        uniform float uTime;
+        uniform vec2 uSunScreenPos;
+        uniform float uSunVisibility;
+
+        varying vec2 vUv;
+
+        float linearizeDepth(float d) {
+          float z = d * 2.0 - 1.0;
+          return (2.0 * uCameraNear * uCameraFar) / (uCameraFar + uCameraNear - z * (uCameraFar - uCameraNear));
+        }
+
+        float computeCoC(float viewZ, vec2 uv) {
+          float tiltPlane = mix(5.5, 22.0, clamp((uv.y - 0.18) / 0.52, 0.0, 1.0));
+          float depthDiff = abs(viewZ - tiltPlane) / max(tiltPlane, 1.0);
+          float edgeTilt = smoothstep(0.18, 0.50, abs(uv.y - 0.44));
+          return clamp(depthDiff * 0.55 + edgeTilt * 0.42 - 0.10, 0.0, 1.0);
+        }
+
+        vec3 acesFilmic(vec3 x) {
+          float a = 2.51;
+          float b = 0.03;
+          float c = 2.43;
+          float d = 0.59;
+          float e = 0.14;
+          return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+        }
+
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        void main() {
+          float centerRawDepth = texture2D(tDepth, vUv).r;
+          float centerDepth = linearizeDepth(centerRawDepth);
+          float centerCoC = computeCoC(centerDepth, vUv);
+
+          // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh
+          vec3 accum = texture2D(tColor, vUv).rgb;
+          float totalWeight = 1.0;
+
+          if (centerCoC > 0.018) {
+            float maxRadius = centerCoC * 10.5;
+            const float GOLDEN_ANGLE = 2.39996323;
+            for (int i = 1; i <= 12; i++) {
+              float fi = float(i);
+              float r = sqrt(fi / 12.0) * maxRadius;
+              float theta = fi * GOLDEN_ANGLE;
+              vec2 offset = vec2(cos(theta), sin(theta)) * r * uTexelSize;
+              vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
+
+              float sampleDepth = linearizeDepth(texture2D(tDepth, sampleUv).r);
+              float sampleCoC = computeCoC(sampleDepth, sampleUv);
+              float depthWeight = (sampleDepth >= centerDepth - 0.6) ? 1.0 : clamp(sampleCoC * 2.0, 0.08, 1.0);
+              accum += texture2D(tColor, sampleUv).rgb * depthWeight;
+              totalWeight += depthWeight;
+            }
+          }
+          vec3 col = accum / totalWeight;
+
+          // 2. Silhouette-safe 6-Tap Optical Highlight Bloom (prevents bright sky from washing out dark foreground silhouettes)
+          vec3 bloom = vec3(0.0);
+          for (int i = 0; i < 6; i++) {
+            float a = float(i) * 1.04719755;
+            vec2 bUv = clamp(vUv + vec2(cos(a), sin(a)) * 16.0 * uTexelSize, vec2(0.001), vec2(0.999));
+            vec3 bCol = texture2D(tColor, bUv).rgb;
+            float bLuma = dot(bCol, vec3(0.299, 0.587, 0.114));
+            bloom += bCol * smoothstep(1.25, 2.8, bLuma);
+          }
+          float bloomDepthMask = mix(0.28, 1.0, smoothstep(2.5, 18.0, centerDepth));
+          col += min((bloom / 6.0) * 0.14 * bloomDepthMask, vec3(0.32));
+
+          // 3. REAL Distance-Aware Depth-Occluded Tyndall Effect
+          // Scattering scales with physical air depth between camera and pixel so foreground trees & runner stay crisp dark silhouettes!
+          if (uSunVisibility > 0.01) {
+            vec2 rayStep = (uSunScreenPos - vUv) / 12.0;
+            float jitter = hash12(vUv * 512.0 + fract(uTime) * 37.0) * 0.8;
+            vec2 rayUv = vUv + rayStep * jitter;
+            float tyndall = 0.0;
+            float decay = 1.0;
+
+            for (int i = 0; i < 12; i++) {
+              rayUv += rayStep;
+              if (rayUv.x >= 0.0 && rayUv.x <= 1.0 && rayUv.y >= 0.0 && rayUv.y <= 1.0) {
+                float rawD = texture2D(tDepth, rayUv).r;
+                float skyOpen = step(0.9985, rawD);
+                tyndall += skyOpen * decay * 0.085;
+              }
+              decay *= 0.88;
+            }
+
+            float isSky = step(0.9985, centerRawDepth);
+            float airDepth = smoothstep(4.0, 36.0, centerDepth);
+            float skyDamp = mix(airDepth, 0.06, isSky);
+            float sunDist = length(vUv - uSunScreenPos);
+            float radialFalloff = exp(-sunDist * 2.1);
+            float dustShimmer = 0.82 + 0.18 * sin(vUv.x * 16.0 + vUv.y * 9.0 + uTime * 0.9);
+            vec3 tyndallCol = vec3(1.0, 0.78, 0.46) * tyndall * radialFalloff * dustShimmer * uSunVisibility * skyDamp;
+            col += min(tyndallCol * 0.58, vec3(0.38));
+          }
+
+          // 4. ACES Filmic tone mapping (slightly calmer sky exposure so blue sky & clouds stay rich)
+          float skyExpMask = step(0.9985, centerRawDepth);
+          float exposure = mix(1.04, 0.88, skyExpMask);
+          col = acesFilmic(col * exposure);
+          col = pow(col, vec3(1.0 / 2.2));
+
+          float luma = dot(col, vec3(0.299, 0.587, 0.114));
+          col = mix(vec3(luma), col, 0.90);
+          col = smoothstep(0.012, 0.988, col);
+
+          // Soft photographic vignette
+          vec2 d = vUv - vec2(0.5);
+          float vig = 1.0 - dot(d, d) * 0.66;
+          col *= clamp(vig, 0.72, 1.0);
+
+          // Light animated silver-halide film grain
+          float grain = (hash12(vUv * 950.0 + fract(uTime * 17.3) * 100.0) - 0.5) * 0.024;
+          col += grain * (1.12 - luma * 0.48);
+
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }
+      `,
+    });
+
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
+    this.postScene.add(quad);
+  }
+
+  setSize(width, height) {
+    const dpr = this.renderer.getPixelRatio();
+    const w = Math.max(1, Math.floor(width * dpr));
+    const h = Math.max(1, Math.floor(height * dpr));
+    this.rt.setSize(w, h);
+    this.material.uniforms.uTexelSize.value.set(1 / w, 1 / h);
+  }
+
+  render(scene, camera, elapsed, sunDir) {
+    this.material.uniforms.uCameraNear.value = camera.near;
+    this.material.uniforms.uCameraFar.value = camera.far;
+    this.material.uniforms.uTime.value = elapsed;
+
+    if (sunDir) {
+      camera.getWorldDirection(this._camFwd);
+      const vis = THREE.MathUtils.smoothstep(this._camFwd.dot(sunDir), -0.1, 0.55);
+      this.material.uniforms.uSunVisibility.value = vis;
+
+      this._sunWorld.copy(camera.position).addScaledVector(sunDir, 500);
+      if (camera.parent) {
+        camera.getWorldPosition(this._sunWorld).addScaledVector(sunDir, 500);
+      }
+      this._sunWorld.project(camera);
+      this.material.uniforms.uSunScreenPos.value.set(
+        this._sunWorld.x * 0.5 + 0.5,
+        this._sunWorld.y * 0.5 + 0.5
+      );
+    }
+
+    this.renderer.setRenderTarget(this.rt);
+    this.renderer.render(scene, camera);
+
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.postScene, this.postCamera);
+  }
+}
