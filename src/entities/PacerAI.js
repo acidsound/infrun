@@ -34,6 +34,16 @@ export class PacerAI {
     this._beckonNotified = false;
   }
 
+  resetIntroAt(playerS) {
+    this.s = playerS + CONFIG.PACER.introStartS;
+    this.lateralOffset = 0.85;
+    this.speed = CONFIG.PACER.introSpeed;
+    this.state = 'INTRO_PASS';
+    this.turnBlend = 0;
+    this.waveBlend = 0;
+    this._beckonNotified = false;
+  }
+
   update(dt, playerS, playerSpeed) {
     const cfg = CONFIG.PACER;
     const lead = this.s - playerS;

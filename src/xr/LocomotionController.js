@@ -372,7 +372,8 @@ export class LocomotionController {
     this.lateralOffset = 0;
     this.yaw = Math.atan2(-frame.tangent.x, -frame.tangent.z);
     this.pitch = -0.04;
-    this.cameraRig.position.set(frame.position.x, frame.position.y, frame.position.z);
+    const terrainY = this.trailSpline.getTerrainHeightAt(frame.position, targetS);
+    this.cameraRig.position.set(frame.position.x, terrainY, frame.position.z);
     this._smoothedForwardXZ.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
   }
 
@@ -507,7 +508,7 @@ export class LocomotionController {
         targetSpeed = cfg.desktopRunSpeed * this._spaceEnergy;
       }
 
-      // Smoothly restore gaze toward the pacer during Auto-Run, Mobile Motion, or Cinematic Opening
+      // Smoothly restore gaze toward the pacer (only when pacer is AHEAD!) or trail horizon
       const nowSec = performance.now() * 0.001;
       const shouldRestoreGaze = this.autoFollow || this.mobileMotionEnabled || this.cinematicOpening;
       if (
@@ -515,22 +516,29 @@ export class LocomotionController {
         !this._isDragging &&
         !turningLeft &&
         !turningRight &&
-        pacerWorldPos &&
         (this.cinematicOpening || nowSec - this._lastManualLookTime > 0.85)
       ) {
-        const dx = pacerWorldPos.x - this.cameraRig.position.x;
-        const dy = (pacerWorldPos.y + 1.15) - (this.cameraRig.position.y + cfg.eyeHeight);
-        const dz = pacerWorldPos.z - this.cameraRig.position.z;
-        const horizDist = Math.hypot(dx, dz);
-        if (horizDist > 0.5) {
-          const targetYaw = Math.atan2(-dx, -dz);
-          const targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.45, 0.35);
-          // Shortest-angle interpolation
-          let diff = ((targetYaw - this.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
-          if (diff < -Math.PI) diff += Math.PI * 2;
-          this.yaw += diff * Math.min(1, dt * 3.0);
-          this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, Math.min(1, dt * 2.5));
+        let targetYaw = Math.atan2(-proj.tangent.x, -proj.tangent.z);
+        let targetPitch = -0.04;
+
+        if (pacerWorldPos) {
+          const dx = pacerWorldPos.x - this.cameraRig.position.x;
+          const dy = (pacerWorldPos.y + 1.15) - (this.cameraRig.position.y + cfg.eyeHeight);
+          const dz = pacerWorldPos.z - this.cameraRig.position.z;
+          const horizDist = Math.hypot(dx, dz);
+          // Only lock onto pacer when she is clearly AHEAD along the trail (prevents 180-deg whip-around on intro pass!)
+          const forwardDot = dx * proj.tangent.x + dz * proj.tangent.z;
+          if (horizDist > 2.5 && forwardDot > 2.0) {
+            targetYaw = Math.atan2(-dx, -dz);
+            targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.45, 0.35);
+          }
         }
+
+        // Shortest-angle interpolation
+        let diff = ((targetYaw - this.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        this.yaw += diff * Math.min(1, dt * 3.0);
+        this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, Math.min(1, dt * 2.5));
       }
 
       // Smooth sensor look offset when in 'sensor' look mode
@@ -565,11 +573,10 @@ export class LocomotionController {
       this._openingBlend = THREE.MathUtils.lerp(this._openingBlend, targetBlend, Math.min(1, dt * 2.6));
       const ob = this._openingBlend * this._openingBlend * (3 - 2 * this._openingBlend); // smoothstep
 
-      const cineSwayX = Math.sin(this._openingTime * 0.34) * 0.32 * ob;
-      const cineDropY = (-0.22 + Math.sin(this._openingTime * 0.52) * 0.035) * ob;
-      const cineBackZ = 0.65 * ob;
-      const cineYaw = Math.sin(this._openingTime * 0.24) * 0.08 * ob;
-      const cinePitch = 0.055 * ob;
+      const cineSwayX = Math.sin(this._openingTime * 0.34) * 0.24 * ob;
+      const cineDropY = (-0.18 + Math.sin(this._openingTime * 0.52) * 0.03) * ob;
+      const cineYaw = Math.sin(this._openingTime * 0.24) * 0.065 * ob;
+      const cinePitch = 0.04 * ob;
 
       // Apply camera orientation (base pacer-centered yaw/pitch + optional sensor look + cinematic offset)
       const finalYaw = this.yaw + this._sensorYawOffset + cineYaw;
@@ -577,7 +584,7 @@ export class LocomotionController {
       this._euler.set(finalPitch, finalYaw, 0, 'YXZ');
       this.camera.quaternion.setFromEuler(this._euler);
       const bob = this.speed > 0.4 ? Math.sin(performance.now() * 0.011) * 0.045 * (this.speed / 5.5) : 0;
-      this.camera.position.set(cineSwayX, cfg.eyeHeight + bob + cineDropY, cineBackZ);
+      this.camera.position.set(cineSwayX, cfg.eyeHeight + bob + cineDropY, 0);
     }
 
     // Auto-follow mode: follow spline & pacer automatically at 2x speed while keeping look totally free
