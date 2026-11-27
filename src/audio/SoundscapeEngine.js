@@ -345,12 +345,27 @@ export class SoundscapeEngine {
     this.musicBus.gain.linearRampToValueAtTime(0.78, time + 2.1);
   }
 
+  /**
+   * Silently prime and resume AudioContext inside a user gesture so
+   * later accelerometer/jogging auto-start is never blocked by autoplay policy.
+   */
+  unlock() {
+    try {
+      this._ensureContext();
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore if called before a valid user gesture
+    }
+  }
+
   async toggle() {
     await this.setEnabled(!this.enabled);
     return this.enabled;
   }
 
-  async setEnabled(flag) {
+  async setEnabled(flag, fadeTimeSec = 0.08) {
     this._ensureContext();
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
@@ -358,9 +373,15 @@ export class SoundscapeEngine {
     this.enabled = flag;
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(flag ? CONFIG.AUDIO.masterVolume : 0, now, 0.08);
+    this.masterGain.gain.setTargetAtTime(flag ? CONFIG.AUDIO.masterVolume : 0, now, fadeTimeSec);
 
     if (flag) {
+      // Gentle low-pass bloom when fading in naturally on run start
+      if (fadeTimeSec >= 0.4 && this.transitionFilter) {
+        this.transitionFilter.frequency.cancelScheduledValues(now);
+        this.transitionFilter.frequency.setValueAtTime(750, now);
+        this.transitionFilter.frequency.exponentialRampToValueAtTime(18000, now + 1.8);
+      }
       if (!this._timerId) {
         this._nextNoteTime = this.ctx.currentTime + 0.05;
         this._timerId = setInterval(() => this._scheduler(), 25);

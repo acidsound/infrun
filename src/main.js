@@ -189,6 +189,9 @@ document.querySelectorAll('#hud button').forEach((btn) => {
 });
 
 // 5. Audio & Custom File Controls
+let userMutedAudio = false;
+let autoAudioPending = false;
+
 function updateAudioButtonUI() {
   const on = soundscape.isEnabled();
   btnAudio.title = on ? 'Sound: On' : 'Sound: Off';
@@ -197,8 +200,15 @@ function updateAudioButtonUI() {
   iconAudioOn.classList.toggle('hidden', !on);
 }
 
+// Unlock AudioContext silently on the first user gesture for smooth auto-start
+const primeAudioOnce = () => soundscape.unlock();
+window.addEventListener('pointerdown', primeAudioOnce, { once: true, passive: true });
+window.addEventListener('touchstart', primeAudioOnce, { once: true, passive: true });
+window.addEventListener('keydown', primeAudioOnce, { once: true });
+
 btnAudio.addEventListener('click', async () => {
   await soundscape.toggle();
+  userMutedAudio = !soundscape.isEnabled();
   updateAudioButtonUI();
 });
 
@@ -219,6 +229,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 btnAuto.addEventListener('click', () => {
+  soundscape.unlock();
   locomotion.autoFollow = !locomotion.autoFollow;
   if (locomotion.autoFollow) {
     locomotion.disableMobileMotion();
@@ -247,6 +258,7 @@ function tryLockPortrait() {
 }
 
 btnMotion.addEventListener('click', async () => {
+  soundscape.unlock();
   tryLockPortrait();
   const enabled = await locomotion.toggleMobileMotion();
   if (enabled) {
@@ -381,6 +393,22 @@ renderer.setAnimationLoop(() => {
   migratoryBirds.update(elapsed, locoState.worldPos);
 
   const pacerInfo = pacerAI.update(dt, locoState.s, locoState.speed);
+
+  // Naturally fade in music when starting Auto-Run or reaching jogging pace (>= 8.0 km/h)
+  if (
+    (locoState.autoFollow || locoState.speed >= 2.2) &&
+    !soundscape.isEnabled() &&
+    !userMutedAudio &&
+    !autoAudioPending
+  ) {
+    autoAudioPending = true;
+    soundscape.setEnabled(true, 0.85)
+      .then(() => updateAudioButtonUI())
+      .catch(() => {})
+      .finally(() => {
+        autoAudioPending = false;
+      });
+  }
 
   soundscape.update(dt, {
     speed: locoState.speed,
