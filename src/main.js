@@ -20,8 +20,11 @@ const canvas = document.getElementById('app');
 const btnVR = document.getElementById('btn-vr');
 const btnAuto = document.getElementById('btn-auto');
 const btnAudio = document.getElementById('btn-audio');
+const iconAudioOff = document.getElementById('icon-audio-off');
+const iconAudioOn = document.getElementById('icon-audio-on');
 const btnBgm = document.getElementById('btn-bgm');
 const btnNextTheme = document.getElementById('btn-next-theme');
+const themeBadge = document.getElementById('theme-badge');
 const btnMusic = document.getElementById('btn-music');
 const btnMusicReset = document.getElementById('btn-music-reset');
 const inputAudio = document.getElementById('input-audio');
@@ -123,7 +126,7 @@ const locomotion = new LocomotionController(cameraRig, camera, trailSpline, rend
   },
 });
 
-const vrGlanceHUD = new VRGlanceHUD(cameraRig);
+const vrGlanceHUD = new VRGlanceHUD(cameraRig, renderer);
 terrainManager.update(0);
 
 // 4. WebXR Session Management
@@ -131,21 +134,21 @@ let currentXRSession = null;
 
 async function initWebXRButton() {
   if (!navigator.xr) {
-    btnVR.textContent = 'VR Unavailable';
+    btnVR.title = 'VR Unavailable';
     btnVR.disabled = true;
     return;
   }
   try {
     const supported = await navigator.xr.isSessionSupported('immersive-vr');
     if (supported) {
-      btnVR.textContent = 'Enter VR';
+      btnVR.title = 'Enter VR';
       btnVR.disabled = false;
     } else {
-      btnVR.textContent = 'VR Unsupported';
+      btnVR.title = 'VR Unsupported';
       btnVR.disabled = true;
     }
   } catch {
-    btnVR.textContent = 'VR Unavailable';
+    btnVR.title = 'VR Unavailable';
     btnVR.disabled = true;
   }
 }
@@ -157,14 +160,14 @@ btnVR.addEventListener('click', async () => {
   }
   try {
     const session = await navigator.xr.requestSession('immersive-vr', {
-      optionalFeatures: ['local-floor', 'bounded-floor'],
+      optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
     });
     currentXRSession = session;
-    btnVR.textContent = 'Exit VR';
+    btnVR.title = 'Exit VR';
     btnVR.classList.add('active');
     session.addEventListener('end', () => {
       currentXRSession = null;
-      btnVR.textContent = 'Enter VR';
+      btnVR.title = 'Enter VR';
       btnVR.classList.remove('active');
     });
     await renderer.xr.setSession(session);
@@ -175,11 +178,19 @@ btnVR.addEventListener('click', async () => {
 
 initWebXRButton();
 
+// Prevent mobile touch on HUD buttons from triggering canvas drag
+document.querySelectorAll('#hud button').forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+});
+
 // 5. Audio & Custom File Controls
 function updateAudioButtonUI() {
   const on = soundscape.isEnabled();
-  btnAudio.textContent = on ? 'Sound: On' : 'Sound: Off';
+  btnAudio.title = on ? 'Sound: On' : 'Sound: Off';
   btnAudio.classList.toggle('active', on);
+  iconAudioOff.classList.toggle('hidden', on);
+  iconAudioOn.classList.toggle('hidden', !on);
 }
 
 btnAudio.addEventListener('click', async () => {
@@ -189,7 +200,7 @@ btnAudio.addEventListener('click', async () => {
 
 btnBgm.addEventListener('click', () => {
   const on = soundscape.toggleMusic();
-  btnBgm.textContent = on ? 'Music: On' : 'Music: Off';
+  btnBgm.title = on ? 'Music: On' : 'Music: Off';
   btnBgm.classList.toggle('active', on);
 });
 
@@ -326,19 +337,24 @@ renderer.setAnimationLoop(() => {
   physicalSky.update(cameraWorldPos);
 
   const speedKmh = locoState.speed * 3.6;
+  const zoneName = getDominantZoneName(locoState.biomeWeights);
+  const themeInfo = soundscape.getCurrentTheme();
+  const themeLabel = `${themeInfo.index + 1}/${themeInfo.total} ${themeInfo.genre}`;
+
   vrGlanceHUD.update(dt, camera, {
     speedKmh,
     distanceKm: locoState.distanceKm,
+    zoneName,
+    themeLabel: `${themeInfo.index + 1}/${themeInfo.total}`,
     isPresenting: renderer.xr.isPresenting,
   });
 
-  const zoneName = getDominantZoneName(locoState.biomeWeights);
   statsMetricsEl.textContent = `${speedKmh.toFixed(1)} km/h · ${locoState.distanceKm.toFixed(2)} km`;
   zoneNameEl.textContent = locoState.autoFollow ? `${zoneName} · Auto` : zoneName;
-  btnAuto.textContent = locoState.autoFollow ? 'Auto: On' : 'Auto: Off';
+  btnAuto.title = locoState.autoFollow ? 'Auto-Run: On (R)' : 'Auto-Run: Off (R)';
   btnAuto.classList.toggle('active', locoState.autoFollow);
-  const themeInfo = soundscape.getCurrentTheme();
-  btnNextTheme.textContent = `${themeInfo.index + 1}/10 ${themeInfo.genre}`;
+  themeBadge.textContent = `${themeInfo.index + 1}`;
+  btnNextTheme.title = `Next Theme (N) — ${themeLabel}`;
 
   debugState.s = locoState.s;
   debugState.speed = locoState.speed;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <title>WebXR Sunset Trail Runner</title>
   <style>
     * {
@@ -14,11 +14,12 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: linear-gradient(180deg, #241942 0%, #7d2f48 48%, #ff5a32 100%);
+      background: linear-gradient(180deg, #1b2842 0%, #6b4e42 52%, #b87846 100%);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       color: #fff4eb;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
     #app {
       display: block;
@@ -30,80 +31,120 @@
       position: fixed;
       inset: 0;
       pointer-events: none;
-      z-index: 10;
+      z-index: 20;
     }
     .hud-top-right {
       position: absolute;
-      top: 16px;
-      right: 16px;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      left: max(12px, env(safe-area-inset-left));
       display: flex;
+      justify-content: flex-end;
+      flex-wrap: wrap;
       gap: 8px;
       align-items: center;
-      pointer-events: auto;
+      pointer-events: none;
     }
     .hud-bottom-left {
       position: absolute;
-      bottom: 16px;
-      left: 16px;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      left: max(12px, env(safe-area-inset-left));
       display: flex;
       flex-direction: column;
       gap: 6px;
       pointer-events: none;
     }
-    button.hud-btn {
+    button.icon-btn {
+      pointer-events: auto;
+      touch-action: manipulation;
+      position: relative;
       appearance: none;
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
       border: 1px solid rgba(255, 224, 198, 0.28);
-      background: rgba(24, 16, 36, 0.62);
+      background: rgba(20, 14, 28, 0.64);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       color: #fff4eb;
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
     }
-    button.hud-btn:hover:not(:disabled) {
-      background: rgba(54, 28, 56, 0.82);
-      border-color: rgba(255, 162, 102, 0.72);
+    button.icon-btn svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
     }
-    button.hud-btn:disabled {
-      opacity: 0.48;
+    button.icon-btn:active:not(:disabled) {
+      transform: scale(0.94);
+    }
+    button.icon-btn:hover:not(:disabled) {
+      background: rgba(48, 28, 48, 0.82);
+      border-color: rgba(255, 172, 112, 0.72);
+    }
+    button.icon-btn:disabled {
+      opacity: 0.42;
       cursor: not-allowed;
     }
-    button.hud-btn.active {
-      background: rgba(255, 110, 58, 0.34);
-      border-color: rgba(255, 162, 102, 0.88);
+    button.icon-btn.active {
+      background: rgba(232, 122, 62, 0.42);
+      border-color: rgba(255, 186, 126, 0.92);
+    }
+    .btn-badge {
+      position: absolute;
+      bottom: 2px;
+      right: 3px;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1;
+      color: #ffd7b5;
+      pointer-events: none;
     }
     #stats {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      background: rgba(24, 16, 36, 0.56);
+      background: rgba(20, 14, 28, 0.56);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       border: 1px solid rgba(255, 224, 198, 0.2);
-      padding: 7px 12px;
-      border-radius: 8px;
-      font-size: 14px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      font-size: 13px;
       font-variant-numeric: tabular-nums;
       width: fit-content;
     }
     #zone-name {
-      color: #ffab76;
+      color: #ffba86;
       font-weight: 600;
     }
     #controls-hint {
-      font-size: 12px;
-      color: rgba(255, 240, 228, 0.78);
-      background: rgba(24, 16, 36, 0.42);
-      padding: 5px 10px;
+      font-size: 11px;
+      color: rgba(255, 240, 228, 0.76);
+      background: rgba(20, 14, 28, 0.44);
+      padding: 4px 9px;
       border-radius: 6px;
       width: fit-content;
     }
     .hidden {
       display: none !important;
+    }
+    @media (max-width: 640px) {
+      #controls-hint {
+        display: none;
+      }
+      button.icon-btn {
+        width: 44px;
+        height: 44px;
+      }
     }
   </style>
   <script type="importmap">
@@ -120,13 +161,36 @@
 
   <div id="hud">
     <div class="hud-top-right">
-      <button id="btn-auto" class="hud-btn" type="button">Auto: Off</button>
-      <button id="btn-audio" class="hud-btn" type="button">Sound: Off</button>
-      <button id="btn-bgm" class="hud-btn active" type="button">Music: On</button>
-      <button id="btn-next-theme" class="hud-btn" type="button">Theme 1/10</button>
-      <button id="btn-music" class="hud-btn" type="button">Load Audio</button>
-      <button id="btn-music-reset" class="hud-btn hidden" type="button">Synth</button>
-      <button id="btn-vr" class="hud-btn" type="button" disabled>VR Checking</button>
+      <button id="btn-auto" class="icon-btn" type="button" title="Auto-Run (R)" aria-label="Auto-Run">
+        <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+      </button>
+
+      <button id="btn-audio" class="icon-btn" type="button" title="Sound On/Off" aria-label="Sound">
+        <svg id="icon-audio-off" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+        <svg id="icon-audio-on" class="hidden" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+      </button>
+
+      <button id="btn-bgm" class="icon-btn active" type="button" title="Music On/Off" aria-label="Music">
+        <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+      </button>
+
+      <button id="btn-next-theme" class="icon-btn" type="button" title="Next Theme (N)" aria-label="Next Theme">
+        <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+        <span id="theme-badge" class="btn-badge">1</span>
+      </button>
+
+      <button id="btn-music" class="icon-btn" type="button" title="Load Custom Audio" aria-label="Load Audio">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+      </button>
+
+      <button id="btn-music-reset" class="icon-btn hidden" type="button" title="Back to Synth" aria-label="Synth">
+        <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+      </button>
+
+      <button id="btn-vr" class="icon-btn" type="button" title="Enter VR" aria-label="Enter VR" disabled>
+        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="3"></rect><circle cx="8" cy="12" r="2"></circle><circle cx="16" cy="12" r="2"></circle><path d="M10 15h4"></path></svg>
+      </button>
+
       <input type="file" id="input-audio" accept="audio/*" class="hidden" />
     </div>
 
@@ -135,7 +199,7 @@
         <span id="stats-metrics">0.0 km/h · 0.00 km</span>
         <span id="zone-name">Spruce Forest</span>
       </div>
-      <div id="controls-hint">W / ↑ Run · R Auto-Run · N Next Theme · Space Jog Tap · Drag / A D Look/Steer · 1–3 Zones · Drop MP3 / GLB</div>
+      <div id="controls-hint">W / ↑ Run · R Auto · N Theme · Space Jog · Drag / A D Look · 1–3 Zones</div>
     </div>
   </div>
 
