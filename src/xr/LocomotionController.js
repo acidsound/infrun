@@ -37,6 +37,11 @@ export class LocomotionController {
     this._runStepTimer = 0;
     this._lastManualLookTime = -10;
 
+    // Cinematic opening camera state (smoothly transitions to 1st-person on start)
+    this.cinematicOpening = true;
+    this._openingBlend = 1.0;
+    this._openingTime = 0;
+
     // Mobile accelerometer locomotion state
     this.mobileMotionEnabled = false;
     this._motionListenersBound = false;
@@ -357,6 +362,10 @@ export class LocomotionController {
     }
   }
 
+  exitCinematicOpening() {
+    this.cinematicOpening = false;
+  }
+
   warpToSplineS(targetS) {
     const frame = this.trailSpline.getFrameAt(targetS);
     this.s = targetS;
@@ -487,7 +496,9 @@ export class LocomotionController {
       this._spaceEnergy = Math.max(0, this._spaceEnergy - dt * 1.25);
       const mobileSpeed = this._computeMobileMotionSpeed(dt);
 
-      if (isRunningKey) {
+      if (this.cinematicOpening) {
+        targetSpeed = 0;
+      } else if (isRunningKey) {
         targetSpeed = isSprint ? cfg.desktopSprintSpeed : cfg.desktopRunSpeed;
       } else if (mobileSpeed > 0.05) {
         targetSpeed = mobileSpeed;
@@ -496,16 +507,16 @@ export class LocomotionController {
         targetSpeed = cfg.desktopRunSpeed * this._spaceEnergy;
       }
 
-      // Smoothly restore gaze toward the pacer during Auto-Run OR Mobile Motion mode
+      // Smoothly restore gaze toward the pacer during Auto-Run, Mobile Motion, or Cinematic Opening
       const nowSec = performance.now() * 0.001;
-      const shouldRestoreGaze = this.autoFollow || this.mobileMotionEnabled;
+      const shouldRestoreGaze = this.autoFollow || this.mobileMotionEnabled || this.cinematicOpening;
       if (
         shouldRestoreGaze &&
         !this._isDragging &&
         !turningLeft &&
         !turningRight &&
         pacerWorldPos &&
-        nowSec - this._lastManualLookTime > 0.85
+        (this.cinematicOpening || nowSec - this._lastManualLookTime > 0.85)
       ) {
         const dx = pacerWorldPos.x - this.cameraRig.position.x;
         const dy = (pacerWorldPos.y + 1.15) - (this.cameraRig.position.y + cfg.eyeHeight);
@@ -548,13 +559,25 @@ export class LocomotionController {
         this._smoothedForwardXZ.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
       }
 
-      // Apply camera orientation (base pacer-centered yaw/pitch + optional sensor look offset)
-      const finalYaw = this.yaw + this._sensorYawOffset;
-      const finalPitch = THREE.MathUtils.clamp(this.pitch + this._sensorPitchOffset, -1.2, 1.2);
+      // Cinematic opening gentle camera sway & low-angle framing, blending out smoothly on start
+      this._openingTime += dt;
+      const targetBlend = this.cinematicOpening ? 1.0 : 0.0;
+      this._openingBlend = THREE.MathUtils.lerp(this._openingBlend, targetBlend, Math.min(1, dt * 2.6));
+      const ob = this._openingBlend * this._openingBlend * (3 - 2 * this._openingBlend); // smoothstep
+
+      const cineSwayX = Math.sin(this._openingTime * 0.34) * 0.32 * ob;
+      const cineDropY = (-0.22 + Math.sin(this._openingTime * 0.52) * 0.035) * ob;
+      const cineBackZ = 0.65 * ob;
+      const cineYaw = Math.sin(this._openingTime * 0.24) * 0.08 * ob;
+      const cinePitch = 0.055 * ob;
+
+      // Apply camera orientation (base pacer-centered yaw/pitch + optional sensor look + cinematic offset)
+      const finalYaw = this.yaw + this._sensorYawOffset + cineYaw;
+      const finalPitch = THREE.MathUtils.clamp(this.pitch + this._sensorPitchOffset + cinePitch, -1.2, 1.2);
       this._euler.set(finalPitch, finalYaw, 0, 'YXZ');
       this.camera.quaternion.setFromEuler(this._euler);
       const bob = this.speed > 0.4 ? Math.sin(performance.now() * 0.011) * 0.045 * (this.speed / 5.5) : 0;
-      this.camera.position.set(0, cfg.eyeHeight + bob, 0);
+      this.camera.position.set(cineSwayX, cfg.eyeHeight + bob + cineDropY, cineBackZ);
     }
 
     // Auto-follow mode: follow spline & pacer automatically at 2x speed while keeping look totally free

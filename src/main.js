@@ -15,9 +15,18 @@ import { LocomotionController } from './xr/LocomotionController.js';
 import { VRGlanceHUD } from './xr/VRGlanceHUD.js';
 import { SoundscapeEngine } from './audio/SoundscapeEngine.js';
 import { TiltShiftPostProcess } from './post/TiltShiftPostProcess.js';
+import { ShareCardGenerator } from './ui/ShareCardGenerator.js';
 
 const canvas = document.getElementById('app');
+const hudEl = document.getElementById('hud');
+const openingOverlay = document.getElementById('opening-overlay');
+const btnStartPrimary = document.getElementById('btn-start-primary');
+const btnStartSecondary = document.getElementById('btn-start-secondary');
+const labelStartPrimary = document.getElementById('label-start-primary');
+const labelStartSecondary = document.getElementById('label-start-secondary');
+const toastEl = document.getElementById('toast');
 const btnVR = document.getElementById('btn-vr');
+const btnShare = document.getElementById('btn-share');
 const btnAuto = document.getElementById('btn-auto');
 const btnMotion = document.getElementById('btn-motion');
 const btnLookMode = document.getElementById('btn-look-mode');
@@ -131,7 +140,82 @@ const locomotion = new LocomotionController(cameraRig, camera, trailSpline, rend
 });
 
 const vrGlanceHUD = new VRGlanceHUD(cameraRig, renderer);
+const shareCard = new ShareCardGenerator();
 terrainManager.update(0);
+
+// Toast helper for brief non-intrusive status feedback
+let toastTimer = null;
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 1900);
+}
+
+// Cinematic Opening Flow
+const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+if (isCoarsePointer) {
+  labelStartPrimary.textContent = 'Motion Run';
+  labelStartSecondary.textContent = 'Auto Run';
+}
+
+let openingDismissed = false;
+function dismissOpening() {
+  if (openingDismissed) return;
+  openingDismissed = true;
+  locomotion.exitCinematicOpening();
+  openingOverlay.classList.add('dismissed');
+  hudEl.classList.remove('opening-hidden');
+}
+
+async function startFromOpening(mode) {
+  soundscape.unlock();
+  dismissOpening();
+  // Re-trigger dramatic pacer intro pass if still near the starting line
+  if (locomotion.s < 2.0) {
+    pacerAI.resetNearPlayer(locomotion.s);
+  }
+  if (mode === 'auto') {
+    locomotion.disableMobileMotion();
+    locomotion.autoFollow = true;
+    updateMotionUI();
+  } else if (mode === 'motion') {
+    tryLockPortrait();
+    const ok = await locomotion.enableMobileMotion();
+    locomotion.autoFollow = false;
+    updateMotionUI();
+    if (!ok) {
+      showToast('Motion permission denied');
+    } else if (!soundscape.isEnabled() && !userMutedAudio) {
+      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
+    }
+  } else if (mode === 'free') {
+    if (!soundscape.isEnabled() && !userMutedAudio) {
+      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
+    }
+  }
+}
+
+btnStartPrimary.addEventListener('click', () => {
+  startFromOpening(isCoarsePointer ? 'motion' : 'auto');
+});
+
+btnStartSecondary.addEventListener('click', () => {
+  startFromOpening(isCoarsePointer ? 'auto' : 'free');
+});
+
+// Prevent touch on opening overlay buttons from dragging canvas
+document.querySelectorAll('#opening-overlay button').forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+});
+
+// Auto-dismiss opening if user begins controlling via keyboard
+window.addEventListener('keydown', (e) => {
+  if (!openingDismissed && ['KeyW', 'ArrowUp', 'KeyR', 'Space'].includes(e.code)) {
+    dismissOpening();
+  }
+});
 
 // 4. WebXR Session Management
 let currentXRSession = null;
@@ -175,6 +259,7 @@ btnVR.addEventListener('click', async () => {
       btnVR.classList.remove('active');
     });
     await renderer.xr.setSession(session);
+    dismissOpening();
   } catch (err) {
     console.warn('WebXR session failed:', err);
   }
@@ -354,9 +439,15 @@ function getDominantZoneName(w) {
   return CONFIG.BIOMES.names[maxIdx];
 }
 
+let pendingSnapshot = false;
+btnShare.addEventListener('click', () => {
+  pendingSnapshot = true;
+});
+
 // 7. Main Animation Loop
 let lastTime = performance.now() * 0.001;
 let elapsed = 0;
+let runElapsedSec = 0;
 const cameraWorldPos = new THREE.Vector3();
 const forestFogColor = new THREE.Color('#b68658');
 const ridgeFogColor = new THREE.Color('#c8925e');
@@ -369,6 +460,9 @@ renderer.setAnimationLoop(() => {
   elapsed += dt;
 
   const locoState = locomotion.update(dt, pacerCharacter.group.position);
+  if (locoState.speed > 0.35) {
+    runElapsedSec += dt;
+  }
   updateSharedUniforms(dt, elapsed, locoState.worldPos, locoState.biomeWeights);
 
   // Gritty warm atmospheric fog
@@ -462,5 +556,25 @@ renderer.setAnimationLoop(() => {
   } else {
     renderer.toneMapping = THREE.NoToneMapping;
     tiltShiftPost.render(scene, camera, elapsed, sharedUniforms.uSunDir.value);
+  }
+
+  if (pendingSnapshot) {
+    pendingSnapshot = false;
+    const snapStats = {
+      distanceKm: locoState.distanceKm,
+      speedKmh,
+      elapsedSec: runElapsedSec,
+      zoneName,
+    };
+    shareCard.captureBlob(canvas, snapStats)
+      .then((blob) => shareCard.shareOrDownload(blob, snapStats))
+      .then((result) => {
+        if (result === 'saved') showToast('Snapshot saved');
+        else if (result === 'shared') showToast('Shared');
+      })
+      .catch((err) => {
+        console.warn('Snapshot failed:', err);
+        showToast('Snapshot failed');
+      });
   }
 });
