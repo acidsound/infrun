@@ -19,6 +19,10 @@ import { TiltShiftPostProcess } from './post/TiltShiftPostProcess.js';
 const canvas = document.getElementById('app');
 const btnVR = document.getElementById('btn-vr');
 const btnAuto = document.getElementById('btn-auto');
+const btnMotion = document.getElementById('btn-motion');
+const btnLookMode = document.getElementById('btn-look-mode');
+const iconLookSwipe = document.getElementById('icon-look-swipe');
+const iconLookSensor = document.getElementById('icon-look-sensor');
 const btnAudio = document.getElementById('btn-audio');
 const iconAudioOff = document.getElementById('icon-audio-off');
 const iconAudioOn = document.getElementById('icon-audio-on');
@@ -216,7 +220,58 @@ window.addEventListener('keydown', (e) => {
 
 btnAuto.addEventListener('click', () => {
   locomotion.autoFollow = !locomotion.autoFollow;
+  if (locomotion.autoFollow) {
+    locomotion.disableMobileMotion();
+    updateMotionUI();
+  }
 });
+
+function updateMotionUI() {
+  const active = locomotion.mobileMotionEnabled;
+  btnMotion.classList.toggle('active', active);
+  btnMotion.title = active ? 'Motion Run: On' : 'Motion Run: Off';
+}
+
+function updateLookModeUI() {
+  const isSensor = locomotion.lookMode === 'sensor';
+  btnLookMode.classList.toggle('active', isSensor);
+  btnLookMode.title = isSensor ? 'Look: Sensor' : 'Look: Swipe';
+  iconLookSwipe.classList.toggle('hidden', isSensor);
+  iconLookSensor.classList.toggle('hidden', !isSensor);
+}
+
+function tryLockPortrait() {
+  if (window.matchMedia?.('(pointer: coarse)').matches && screen.orientation?.lock) {
+    screen.orientation.lock('portrait').catch(() => {});
+  }
+}
+
+btnMotion.addEventListener('click', async () => {
+  tryLockPortrait();
+  const enabled = await locomotion.toggleMobileMotion();
+  if (enabled) {
+    locomotion.autoFollow = false;
+  }
+  updateMotionUI();
+});
+
+btnLookMode.addEventListener('click', async () => {
+  tryLockPortrait();
+  await locomotion.toggleLookMode();
+  updateLookModeUI();
+});
+
+// Auto-enable accelerometer running on non-iOS mobile touch devices on load
+if (
+  window.matchMedia?.('(pointer: coarse)').matches &&
+  typeof window.DeviceMotionEvent !== 'undefined' &&
+  typeof window.DeviceMotionEvent.requestPermission !== 'function'
+) {
+  locomotion.enableMobileMotion().then(updateMotionUI);
+} else {
+  updateMotionUI();
+}
+updateLookModeUI();
 
 btnMusic.addEventListener('click', () => {
   inputAudio.click();
@@ -350,7 +405,12 @@ renderer.setAnimationLoop(() => {
   });
 
   statsMetricsEl.textContent = `${speedKmh.toFixed(1)} km/h · ${locoState.distanceKm.toFixed(2)} km`;
-  zoneNameEl.textContent = locoState.autoFollow ? `${zoneName} · Auto` : zoneName;
+  const modeTag = locoState.autoFollow
+    ? ' · Auto'
+    : locoState.mobileMotionEnabled
+      ? ' · Motion'
+      : '';
+  zoneNameEl.textContent = `${zoneName}${modeTag}`;
   btnAuto.title = locoState.autoFollow ? 'Auto-Run: On (R)' : 'Auto-Run: Off (R)';
   btnAuto.classList.toggle('active', locoState.autoFollow);
   themeBadge.textContent = `${themeInfo.index + 1}`;
@@ -364,6 +424,8 @@ renderer.setAnimationLoop(() => {
   debugState.pacerBounds = pacerCharacter.bounds;
   debugState.zoneName = zoneName;
   debugState.autoFollow = locoState.autoFollow;
+  debugState.mobileMotionEnabled = locoState.mobileMotionEnabled;
+  debugState.lookMode = locoState.lookMode;
 
   if (renderer.xr.isPresenting) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
