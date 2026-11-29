@@ -3,9 +3,10 @@ import { CONFIG } from '../config.js';
 
 /**
  * Companion Pacer AI:
- * 1. INTRO_PASS: Starts just behind/beside the player and sprints swiftly past into the sunlit forest ahead.
- * 2. DISTANT_RUN: Stays 14m-23m ahead as a crisp human guide silhouette and never closes back toward the user.
- * 3. BECKON: If user stays idle and distance exceeds beckonLead (or curve sightline), waits and waves from afar.
+ * 1. INTRO_PASS: Starts just behind/right of the player on page load and runs swiftly past
+ *    into the sunlit forest ahead, then naturally settles into BECKON without resetting on Start.
+ * 2. DISTANT_RUN: Stays 11.5m-17.5m ahead as a crisp human guide silhouette.
+ * 3. BECKON: Stands grounded on both feet, half-turned looking back over her shoulder & waving.
  */
 export class PacerAI {
   constructor(character, trailSpline, callbacks = {}) {
@@ -52,8 +53,8 @@ export class PacerAI {
     const aheadFrame = this.trailSpline.getFrameAt(Math.max(0, this.s + 6.0));
     const curveTightness = Math.abs(aheadFrame.curvature);
     const effectiveBeckonLead = THREE.MathUtils.clamp(
-      cfg.beckonLead / (1.0 + curveTightness * 22.0 + Math.max(0, aheadFrame.pitch) * 3.0),
-      15.5,
+      cfg.beckonLead / (1.0 + curveTightness * 18.0 + Math.max(0, aheadFrame.pitch) * 2.5),
+      7.8,
       cfg.beckonLead
     );
 
@@ -63,7 +64,7 @@ export class PacerAI {
         this.state = 'DISTANT_RUN';
       }
     } else if (this.state === 'BECKON') {
-      if (playerSpeed > 1.35 || lead < cfg.resumeLead) {
+      if (playerSpeed > 1.15 || lead < cfg.minLead + 1.0) {
         this.state = 'DISTANT_RUN';
         this._beckonNotified = false;
       }
@@ -101,13 +102,13 @@ export class PacerAI {
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 4.0));
     this.s += this.speed * dt;
 
-    // Once past intro, strictly prevent closing distance below minLead
-    if (this.state !== 'INTRO_PASS' && this.s - playerS < cfg.minLead) {
+    // Once past intro, strictly prevent closing distance below minLead while running
+    if (this.state === 'DISTANT_RUN' && this.s - playerS < cfg.minLead) {
       this.s = playerS + cfg.minLead;
     }
 
     // Smoothly merge lateral offset from right shoulder (+0.85m) to centerline (0)
-    const targetLat = this.state === 'INTRO_PASS' && lead < 4.0 ? 0.85 : 0.0;
+    const targetLat = this.state === 'INTRO_PASS' && lead < 4.0 ? 0.85 : this.state === 'BECKON' ? 0.18 : 0.0;
     this.lateralOffset = THREE.MathUtils.lerp(this.lateralOffset, targetLat, Math.min(1, dt * 2.2));
 
     const targetTurn = this.state === 'BECKON' ? 1.0 : 0.0;
@@ -115,7 +116,6 @@ export class PacerAI {
     this.turnBlend = THREE.MathUtils.lerp(this.turnBlend, targetTurn, Math.min(1, dt * 4.5));
     this.waveBlend = THREE.MathUtils.lerp(this.waveBlend, targetWave, Math.min(1, dt * 5.0));
 
-    // Place character on spline (clamped >= 0 for spline query, extrapolating behind s=0 if introStartS < 0)
     const sampleS = Math.max(0, this.s);
     const frame = this.trailSpline.getFrameAt(sampleS);
     const pos = frame.position.clone();

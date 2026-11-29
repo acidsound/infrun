@@ -2,10 +2,11 @@ import * as THREE from 'three';
 
 /**
  * Optimized single-pass post-processing:
- * 1. Fast 12-tap Depth-Aware Scheimpflug Tilt-Shift lens blur
- * 2. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
- * 3. Soft 6-tap Optical Highlight Bloom
- * 4. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
+ * 1. Depth-Aware Scheimpflug Tilt-Shift with Far-Field CoC Clamping (preserves distant mountain silhouettes)
+ * 2. Subtle Aerial Perspective Depth Haze (depth reads via atmosphere rather than heavy far blur)
+ * 3. Silhouette-safe 6-tap Optical Highlight Bloom
+ * 4. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
+ * 5. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
  */
 export class TiltShiftPostProcess {
   constructor(renderer, width, height) {
@@ -71,11 +72,17 @@ export class TiltShiftPostProcess {
           return (2.0 * uCameraNear * uCameraFar) / (uCameraFar + uCameraNear - z * (uCameraFar - uCameraNear));
         }
 
+        // Far-field CoC clamped Scheimpflug tilt-shift:
+        // keeps soft foreground/edge lens character without smearing distant ridges and treeline silhouettes.
         float computeCoC(float viewZ, vec2 uv) {
-          float tiltPlane = mix(5.5, 22.0, clamp((uv.y - 0.18) / 0.52, 0.0, 1.0));
+          float tiltPlane = mix(6.5, 28.0, clamp((uv.y - 0.16) / 0.56, 0.0, 1.0));
           float depthDiff = abs(viewZ - tiltPlane) / max(tiltPlane, 1.0);
-          float edgeTilt = smoothstep(0.18, 0.50, abs(uv.y - 0.44));
-          return clamp(depthDiff * 0.55 + edgeTilt * 0.42 - 0.10, 0.0, 1.0);
+          float edgeTilt = smoothstep(0.22, 0.52, abs(uv.y - 0.46));
+
+          float nearFactor = 1.0 - smoothstep(14.0, 42.0, viewZ);
+          float farCap = mix(0.28, 0.72, nearFactor);
+          float rawCoC = depthDiff * 0.42 + edgeTilt * 0.34 - 0.12;
+          return clamp(rawCoC, 0.0, farCap);
         }
 
         vec3 acesFilmic(vec3 x) {
@@ -93,17 +100,97 @@ export class TiltShiftPostProcess {
           return fract((p3.x + p3.y) * p3.z);
         }
 
+        // Perceptual-luma FXAA + Depth-Discontinuity Silhouette AA + Pro-Mist Soft Diffusion
+        // Catches dark-on-dark silhouettes (e.g., runner's dark legs on brown dirt) that linear FXAA misses.
+        float perceptualLuma(vec3 rgb) {
+          vec3 g = sqrt(max(rgb, vec3(0.0)));
+          return dot(g, vec3(0.299, 0.587, 0.114));
+        }
+
+        vec3 sampleSoftAA(sampler2D tex, sampler2D depthTex, vec2 uv, vec2 texel, float centerDepth) {
+          vec2 uvNW = clamp(uv + vec2(-1.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvNE = clamp(uv + vec2( 1.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvSW = clamp(uv + vec2(-1.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvSE = clamp(uv + vec2( 1.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvN  = clamp(uv + vec2( 0.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvS  = clamp(uv + vec2( 0.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvW  = clamp(uv + vec2(-1.0,  0.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvE  = clamp(uv + vec2( 1.0,  0.0) * texel, vec2(0.001), vec2(0.999));
+
+          vec3 rgbNW = texture2D(tex, uvNW).rgb;
+          vec3 rgbNE = texture2D(tex, uvNE).rgb;
+          vec3 rgbSW = texture2D(tex, uvSW).rgb;
+          vec3 rgbSE = texture2D(tex, uvSE).rgb;
+          vec3 rgbN  = texture2D(tex, uvN).rgb;
+          vec3 rgbS  = texture2D(tex, uvS).rgb;
+          vec3 rgbW  = texture2D(tex, uvW).rgb;
+          vec3 rgbE  = texture2D(tex, uvE).rgb;
+          vec3 rgbM  = texture2D(tex, uv).rgb;
+
+          // Depth-discontinuity silhouette detector (catches every 3D geometry outline even at low color contrast)
+          float dN = linearizeDepth(texture2D(depthTex, uvN).r);
+          float dS = linearizeDepth(texture2D(depthTex, uvS).r);
+          float dW = linearizeDepth(texture2D(depthTex, uvW).r);
+          float dE = linearizeDepth(texture2D(depthTex, uvE).r);
+          float maxDepthJump = max(
+            max(abs(dN - centerDepth), abs(dS - centerDepth)),
+            max(abs(dW - centerDepth), abs(dE - centerDepth))
+          );
+          float depthEdge = smoothstep(0.18, 1.4, maxDepthJump / max(centerDepth * 0.08, 0.35));
+
+          // Perceptual sRGB-space luma FXAA
+          float lumaNW = perceptualLuma(rgbNW);
+          float lumaNE = perceptualLuma(rgbNE);
+          float lumaSW = perceptualLuma(rgbSW);
+          float lumaSE = perceptualLuma(rgbSE);
+          float lumaM  = perceptualLuma(rgbM);
+
+          float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+          float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+          float contrast = lumaMax - lumaMin;
+
+          vec3 aaCol = rgbM;
+          if (contrast >= 0.012 || depthEdge > 0.05) {
+            vec2 dir;
+            dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+            dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+
+            float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+            float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+            dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * texel;
+
+            vec3 rgbA = 0.5 * (
+              texture2D(tex, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
+              texture2D(tex, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
+            );
+            vec3 rgbB = rgbA * 0.5 + 0.25 * (
+              texture2D(tex, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
+              texture2D(tex, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
+            );
+
+            float lumaB = perceptualLuma(rgbB);
+            aaCol = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+          }
+
+          // Smooth 8-neighbor Gaussian silhouette blend + Pro-Mist optical edge softening
+          vec3 gauss8 = (rgbN + rgbS + rgbW + rgbE) * 0.16 + (rgbNW + rgbNE + rgbSW + rgbSE) * 0.09;
+          float lumaSoft = smoothstep(0.03, 0.24, contrast) * 0.36;
+          float silhouetteSoft = max(lumaSoft, depthEdge * 0.62);
+          return mix(aaCol, gauss8, silhouetteSoft);
+        }
+
         void main() {
           float centerRawDepth = texture2D(tDepth, vUv).r;
           float centerDepth = linearizeDepth(centerRawDepth);
-          float centerCoC = computeCoC(centerDepth, vUv);
+          float isSky = step(0.9985, centerRawDepth);
+          float centerCoC = computeCoC(centerDepth, vUv) * (1.0 - isSky * 0.72);
 
-          // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh
-          vec3 accum = texture2D(tColor, vUv).rgb;
+          // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh (clamped far radius preserves vista detail)
+          vec3 accum = sampleSoftAA(tColor, tDepth, vUv, uTexelSize, centerDepth);
           float totalWeight = 1.0;
 
           if (centerCoC > 0.018) {
-            float maxRadius = centerCoC * 10.5;
+            float maxRadius = centerCoC * 7.8;
             const float GOLDEN_ANGLE = 2.39996323;
             for (int i = 1; i <= 12; i++) {
               float fi = float(i);
@@ -120,6 +207,16 @@ export class TiltShiftPostProcess {
             }
           }
           vec3 col = accum / totalWeight;
+
+          // 1b. Subtle Aerial Perspective Depth Haze (separates midground trees from distant ridges naturally)
+          if (isSky < 0.5) {
+            float aerialFactor = smoothstep(38.0, 260.0, centerDepth) * 0.26;
+            float sunAlign = exp(-length(vUv - uSunScreenPos) * 2.2) * uSunVisibility;
+            vec3 coolAir = vec3(0.44, 0.42, 0.45);
+            vec3 warmAir = vec3(0.76, 0.55, 0.36);
+            vec3 aerialCol = mix(coolAir, warmAir, clamp(0.45 + sunAlign * 0.55, 0.0, 1.0));
+            col = mix(col, aerialCol, aerialFactor);
+          }
 
           // 2. Silhouette-safe 6-Tap Optical Highlight Bloom (prevents bright sky from washing out dark foreground silhouettes)
           vec3 bloom = vec3(0.0);
@@ -152,7 +249,6 @@ export class TiltShiftPostProcess {
               decay *= 0.88;
             }
 
-            float isSky = step(0.9985, centerRawDepth);
             float airDepth = smoothstep(4.0, 36.0, centerDepth);
             float skyDamp = mix(airDepth, 0.06, isSky);
             float sunDist = length(vUv - uSunScreenPos);
@@ -163,14 +259,13 @@ export class TiltShiftPostProcess {
           }
 
           // 4. ACES Filmic tone mapping (slightly calmer sky exposure so blue sky & clouds stay rich)
-          float skyExpMask = step(0.9985, centerRawDepth);
-          float exposure = mix(1.04, 0.88, skyExpMask);
+          float exposure = mix(1.04, 0.88, isSky);
           col = acesFilmic(col * exposure);
           col = pow(col, vec3(1.0 / 2.2));
 
           float luma = dot(col, vec3(0.299, 0.587, 0.114));
           col = mix(vec3(luma), col, 0.90);
-          col = smoothstep(0.012, 0.988, col);
+          col = smoothstep(0.005, 0.995, col);
 
           // Soft photographic vignette
           vec2 d = vUv - vec2(0.5);

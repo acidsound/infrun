@@ -897,7 +897,7 @@ export class SoundscapeEngine {
     this._windFilter.frequency.setTargetAtTime(320 + windStrength * 140 + this._speedNorm * 280, now, 0.15);
     this._windGain.gain.setTargetAtTime(0.12 + this._speedNorm * 0.12, now, 0.15);
 
-    const creekW = biomeWeights ? biomeWeights.z : 0;
+    const creekW = biomeWeights ? Math.max(biomeWeights.z || 0, (biomeWeights.gorge || 0) * 0.55) : 0;
     this._creekGain.gain.setTargetAtTime(creekW * 0.24, now, 0.25);
   }
 }

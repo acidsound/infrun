@@ -9,10 +9,13 @@ import { TerrainChunkManager } from './world/TerrainChunkManager.js';
 import { FoliageManager } from './world/FoliageManager.js';
 import { LandmarksManager } from './world/LandmarksManager.js';
 import { MigratoryBirds } from './world/MigratoryBirds.js';
+import { VistaRidgeLayer } from './world/VistaRidgeLayer.js';
+import { MeadowWindmill } from './world/MeadowWindmill.js';
 import { PacerCharacter } from './entities/PacerCharacter.js';
 import { PacerAI } from './entities/PacerAI.js';
 import { LocomotionController } from './xr/LocomotionController.js';
 import { VRGlanceHUD } from './xr/VRGlanceHUD.js';
+import { XRAtmosphereParity } from './xr/XRAtmosphereParity.js';
 import { SoundscapeEngine } from './audio/SoundscapeEngine.js';
 import { TiltShiftPostProcess } from './post/TiltShiftPostProcess.js';
 import { ShareCardGenerator } from './ui/ShareCardGenerator.js';
@@ -21,9 +24,7 @@ const canvas = document.getElementById('app');
 const hudEl = document.getElementById('hud');
 const openingOverlay = document.getElementById('opening-overlay');
 const btnStartPrimary = document.getElementById('btn-start-primary');
-const btnStartSecondary = document.getElementById('btn-start-secondary');
 const labelStartPrimary = document.getElementById('label-start-primary');
-const labelStartSecondary = document.getElementById('label-start-secondary');
 const toastEl = document.getElementById('toast');
 const btnVR = document.getElementById('btn-vr');
 const btnShare = document.getElementById('btn-share');
@@ -50,13 +51,16 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.0));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping; // Handled in TiltShiftPostProcess on desktop
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.xr.enabled = true;
+if (typeof renderer.xr.setFramebufferScaleFactor === 'function') {
+  renderer.xr.setFramebufferScaleFactor(1.15);
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2('#bf8d60', 0.0085);
@@ -119,6 +123,8 @@ const terrainManager = new TerrainChunkManager(scene, trailSpline, materials, {
 
 const atmosphereParticles = new AtmosphereParticles(scene);
 const migratoryBirds = new MigratoryBirds(scene);
+const vistaRidges = new VistaRidgeLayer(scene);
+const meadowWindmill = new MeadowWindmill(scene, trailSpline, materials);
 const soundscape = new SoundscapeEngine();
 
 const pacerCharacter = new PacerCharacter(scene);
@@ -140,6 +146,7 @@ const locomotion = new LocomotionController(cameraRig, camera, trailSpline, rend
 });
 
 const vrGlanceHUD = new VRGlanceHUD(cameraRig, renderer);
+const xrAtmosphere = new XRAtmosphereParity(scene);
 const shareCard = new ShareCardGenerator();
 
 // Start inside the trail with full terrain & forest chunks already behind the player (zero void edge!)
@@ -161,13 +168,7 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 1900);
 }
 
-// Cinematic Opening Flow
-const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-if (isCoarsePointer) {
-  labelStartPrimary.textContent = 'Motion Run';
-  labelStartSecondary.textContent = 'Auto Run';
-}
-
+// Cinematic Opening Flow (Single Free-Explore Start; press R or HUD button for Auto/Motion)
 let openingDismissed = false;
 function dismissOpening() {
   if (openingDismissed) return;
@@ -177,40 +178,16 @@ function dismissOpening() {
   hudEl.classList.remove('opening-hidden');
 }
 
-async function startFromOpening(mode) {
+function startFromOpening() {
   soundscape.unlock();
   dismissOpening();
-  // Re-trigger dramatic pacer intro pass if still near the starting line
-  if (locomotion.s < START_S + 2.0) {
-    pacerAI.resetIntroAt(locomotion.s);
-  }
-  if (mode === 'auto') {
-    locomotion.disableMobileMotion();
-    locomotion.autoFollow = true;
-    updateMotionUI();
-  } else if (mode === 'motion') {
-    tryLockPortrait();
-    const ok = await locomotion.enableMobileMotion();
-    locomotion.autoFollow = false;
-    updateMotionUI();
-    if (!ok) {
-      showToast('Motion permission denied');
-    } else if (!soundscape.isEnabled() && !userMutedAudio) {
-      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
-    }
-  } else if (mode === 'free') {
-    if (!soundscape.isEnabled() && !userMutedAudio) {
-      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
-    }
+  if (!soundscape.isEnabled() && !userMutedAudio) {
+    soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
   }
 }
 
 btnStartPrimary.addEventListener('click', () => {
-  startFromOpening(isCoarsePointer ? 'motion' : 'auto');
-});
-
-btnStartSecondary.addEventListener('click', () => {
-  startFromOpening(isCoarsePointer ? 'auto' : 'free');
+  startFromOpening();
 });
 
 // Prevent touch on opening overlay buttons from dragging canvas
@@ -411,10 +388,10 @@ window.addEventListener('drop', async (e) => {
   }
 });
 
-// 6. Zone Hotkeys (1-3)
+// 6. Zone Hotkeys (1-5: Spruce Forest, Sunset Ridge, Moss Creek, Boulder Barrens, Cliffside Gorge)
 function warpToZone(zoneIndex) {
-  const clamped = THREE.MathUtils.clamp(zoneIndex, 0, 2);
-  const targetS = clamped * CONFIG.BIOMES.zoneLength + 30;
+  const clamped = THREE.MathUtils.clamp(zoneIndex, 0, CONFIG.BIOMES.names.length - 1);
+  const targetS = trailSpline.getSegmentStartS(clamped);
   trailSpline.ensureGeneratedAhead(targetS);
   locomotion.warpToSplineS(targetS);
   pacerAI.resetNearPlayer(targetS);
@@ -425,6 +402,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') warpToZone(0);
   if (e.code === 'Digit2') warpToZone(1);
   if (e.code === 'Digit3') warpToZone(2);
+  if (e.code === 'Digit4') warpToZone(3);
+  if (e.code === 'Digit5') warpToZone(4);
+  if (e.code === 'Digit6') warpToZone(5);
 });
 
 const debugState = {
@@ -440,12 +420,12 @@ const debugState = {
 window.__INFRUN_DEBUG__ = debugState;
 
 function getDominantZoneName(w) {
-  const arr = [w.x, w.y, w.z];
+  const arr = w.weights || [w.x || 0, w.y || 0, w.z || 0, w.barrens || 0, w.gorge || 0];
   let maxIdx = 0;
-  for (let i = 1; i < 3; i++) {
+  for (let i = 1; i < arr.length; i++) {
     if (arr[i] > arr[maxIdx]) maxIdx = i;
   }
-  return CONFIG.BIOMES.names[maxIdx];
+  return CONFIG.BIOMES.names[maxIdx] || CONFIG.BIOMES.names[0];
 }
 
 let pendingSnapshot = false;
@@ -461,6 +441,16 @@ const cameraWorldPos = new THREE.Vector3();
 const forestFogColor = new THREE.Color('#b68658');
 const ridgeFogColor = new THREE.Color('#c8925e');
 const creekFogColor = new THREE.Color('#a6825c');
+const barrensFogColor = new THREE.Color('#c69464');
+const gorgeFogColor = new THREE.Color('#9c836c');
+const meadowFogColor = new THREE.Color('#d2ceb8');
+
+const duskHemiSky = new THREE.Color('#e5c199');
+const meadowHemiSky = new THREE.Color('#cfe2f5');
+const duskHemiGround = new THREE.Color('#3d4530');
+const meadowHemiGround = new THREE.Color('#5d7a44');
+const duskSunCol = new THREE.Color('#ffdfa6');
+const meadowSunCol = new THREE.Color('#fff2d2');
 
 renderer.setAnimationLoop(() => {
   const now = performance.now() * 0.001;
@@ -476,12 +466,26 @@ renderer.setAnimationLoop(() => {
 
   // Gritty warm atmospheric fog
   const w = locoState.biomeWeights;
+  const wB = w.barrens || 0;
+  const wG = w.gorge || 0;
+  const wM = w.meadow || 0;
   scene.fog.color.setRGB(
-    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z,
-    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z,
-    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z
+    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z + barrensFogColor.r * wB + gorgeFogColor.r * wG + meadowFogColor.r * wM,
+    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z + barrensFogColor.g * wB + gorgeFogColor.g * wG + meadowFogColor.g * wM,
+    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG + meadowFogColor.b * wM
   );
-  scene.fog.density = sharedUniforms.uHazeDensity.value * 0.78;
+  const isXR = renderer.xr.isPresenting;
+  sharedUniforms.uIsXR.value = isXR ? 1.0 : 0.0;
+  // In WebXR, slightly raise exponential fog density to match desktop's fog + post-process aerial haze
+  scene.fog.density = sharedUniforms.uHazeDensity.value * (isXR ? 0.96 : 0.78);
+
+  // Smooth lighting shift: dark golden-hour forest -> bright, warm, airy Sunlit Meadow
+  const mSmooth = sharedUniforms.uMeadowWeight.value;
+  hemiLight.color.lerpColors(duskHemiSky, meadowHemiSky, mSmooth);
+  hemiLight.groundColor.lerpColors(duskHemiGround, meadowHemiGround, mSmooth);
+  hemiLight.intensity = THREE.MathUtils.lerp(1.28, 1.62, mSmooth);
+  sunLight.color.lerpColors(duskSunCol, meadowSunCol, mSmooth);
+  sunLight.intensity = THREE.MathUtils.lerp(2.95, 3.28, mSmooth);
 
   // Texel-snapped directional shadow frustum following player
   const sunDir = sharedUniforms.uSunDir.value;
@@ -494,6 +498,7 @@ renderer.setAnimationLoop(() => {
   terrainManager.update(locoState.s);
   atmosphereParticles.update();
   migratoryBirds.update(elapsed, locoState.worldPos);
+  meadowWindmill.update(dt, locoState.s);
 
   const pacerInfo = pacerAI.update(dt, locoState.s, locoState.speed);
 
@@ -521,6 +526,8 @@ renderer.setAnimationLoop(() => {
 
   camera.getWorldPosition(cameraWorldPos);
   physicalSky.update(cameraWorldPos);
+  vistaRidges.update(cameraWorldPos);
+  xrAtmosphere.update(isXR, cameraWorldPos, sharedUniforms.uSunDir.value);
 
   const speedKmh = locoState.speed * 3.6;
   const zoneName = getDominantZoneName(locoState.biomeWeights);
@@ -558,9 +565,10 @@ renderer.setAnimationLoop(() => {
   debugState.mobileMotionEnabled = locoState.mobileMotionEnabled;
   debugState.lookMode = locoState.lookMode;
 
-  if (renderer.xr.isPresenting) {
+  if (isXR) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    // Calibrated to match desktop TiltShiftPostProcess ACES exposure & gritty filmic dynamic range
+    renderer.toneMappingExposure = THREE.MathUtils.lerp(0.96, 1.04, sharedUniforms.uMeadowWeight.value);
     renderer.render(scene, camera);
   } else {
     renderer.toneMapping = THREE.NoToneMapping;

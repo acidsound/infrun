@@ -17,6 +17,8 @@ export class PhysicalSunsetSky {
         uSunDir: sharedUniforms.uSunDir,
         uSunColor: sharedUniforms.uSunColor,
         uHazeColor: sharedUniforms.uHazeColor,
+        uMeadowWeight: sharedUniforms.uMeadowWeight,
+        uIsXR: sharedUniforms.uIsXR,
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -30,6 +32,8 @@ export class PhysicalSunsetSky {
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec3 uHazeColor;
+        uniform float uMeadowWeight;
+        uniform float uIsXR;
 
         varying vec3 vDir;
 
@@ -69,10 +73,10 @@ export class PhysicalSunsetSky {
           vec3 sunDir = normalize(uSunDir);
           float sunCos = max(dot(dir, sunDir), 0.0);
 
-          // Balanced photographic golden-hour sky (deeper linear range so sky never washes out white)
-          vec3 zenithCol = vec3(0.045, 0.16, 0.42); // rich evening alpine blue
-          vec3 midCol    = vec3(0.18, 0.22, 0.34);  // cool-warm dusk transition
-          vec3 horizCol  = vec3(0.48, 0.27, 0.14);  // deep warm amber-apricot horizon
+          // Balanced photographic golden-hour sky, lifting to bright airy late-afternoon blue in Sunlit Meadow
+          vec3 zenithCol = mix(vec3(0.045, 0.16, 0.42), vec3(0.10, 0.30, 0.62), uMeadowWeight);
+          vec3 midCol    = mix(vec3(0.18, 0.22, 0.34), vec3(0.32, 0.46, 0.64), uMeadowWeight);
+          vec3 horizCol  = mix(vec3(0.48, 0.27, 0.14), vec3(0.68, 0.56, 0.40), uMeadowWeight);
 
           vec3 sky = mix(horizCol, midCol, smoothstep(0.0, 0.17, h));
           sky = mix(sky, zenithCol, smoothstep(0.14, 0.46, h));
@@ -110,7 +114,7 @@ export class PhysicalSunsetSky {
           float r2 = 0.034 + 0.018 * sin(az * 4.0 + 2.1) + 0.009 * cos(az * 9.0 + 0.6);
           float r1 = 0.016 + 0.010 * sin(az * 6.0 + 1.5) + 0.005 * cos(az * 13.0);
 
-          vec3 mistCol = vec3(0.749, 0.553, 0.376); // #bf8d60 earthen mist
+          vec3 mistCol = mix(vec3(0.749, 0.553, 0.376), vec3(0.76, 0.78, 0.72), uMeadowWeight);
           vec3 m3Col = mix(mistCol, vec3(0.68, 0.50, 0.36), 0.5);
           vec3 m2Col = mix(mistCol * 0.74, vec3(0.42, 0.31, 0.23), 0.5);
           vec3 m1Col = vec3(0.24, 0.18, 0.14);
@@ -123,6 +127,13 @@ export class PhysicalSunsetSky {
             sky = mix(sky, mistCol * 0.55, smoothstep(0.0, -0.14, y));
           }
 
+          // In WebXR, custom ShaderMaterial bypasses TiltShiftPostProcess ACES + sRGB gamma encoding;
+          // apply the exact same ACES (0.88 sky exposure) + gamma 2.2 so WebXR sky matches desktop's bright blue!
+          if (uIsXR > 0.5) {
+            vec3 x = sky * 0.90;
+            sky = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+            sky = pow(sky, vec3(1.0 / 2.2));
+          }
           gl_FragColor = vec4(sky, 1.0);
         }
       `,

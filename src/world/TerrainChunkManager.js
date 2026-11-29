@@ -3,7 +3,8 @@ import { CONFIG } from '../config.js';
 
 /**
  * High-density pooled 24m PBR terrain ribbon chunks with repeating world-scaled UVs
- * for crisp normal-mapped dirt, pine needles, and mossy embankments.
+ * for crisp normal-mapped dirt, pine needles, mossy embankments, arid gravel barrens,
+ * exposed cliffside gorge rock walls, and coupled creek/gorge water strips.
  */
 export class TerrainChunkManager {
   constructor(scene, trailSpline, materials, callbacks = {}) {
@@ -64,7 +65,7 @@ export class TerrainChunkManager {
     mesh.frustumCulled = false;
     this.scene.add(mesh);
 
-    // Reusable Moss Creek water strip per chunk
+    // Reusable water strip per chunk (serves both Moss Creek and deep Cliffside Gorge river)
     const waterVerts = (this.longSegs + 1) * 2;
     const waterGeo = new THREE.BufferGeometry();
     const wPos = new Float32Array(waterVerts * 3);
@@ -128,12 +129,26 @@ export class TerrainChunkManager {
       const s = startS + (r / this.longSegs) * this.chunkLength;
       const frame = this.trailSpline.getFrameAt(s);
       const w = frame.biomeWeights;
+      const wCreek = w.z || 0;
+      const wBarrens = w.barrens || 0;
+      const wGorge = w.gorge || 0;
 
-      if (w.z > 0.12) hasWater = true;
+      const isGorgeWater = wGorge > wCreek && wGorge > 0.22;
+      if (wCreek > 0.12 || isGorgeWater) hasWater = true;
 
-      const wLeftU = frame.isBridge ? -9.5 : 3.0;
-      const wRightU = frame.isBridge ? 16.5 : 16.5;
-      const wY = frame.position.y - 0.88;
+      let wLeftU = 3.0;
+      let wRightU = 16.5;
+      let wY = frame.position.y - 0.88;
+
+      if (isGorgeWater) {
+        // Deep canyon river gleaming at the bottom of the narrow Cliffside Gorge
+        wLeftU = -20.5;
+        wRightU = frame.isBridge ? 8.5 : -3.5;
+        wY = frame.position.y - 11.4;
+      } else if (frame.isBridge) {
+        wLeftU = -9.5;
+        wRightU = 16.5;
+      }
 
       wPosAttr.setXYZ(r * 2 + 0, frame.position.x + frame.right.x * wLeftU, wY, frame.position.z + frame.right.z * wLeftU);
       wPosAttr.setXYZ(r * 2 + 1, frame.position.x + frame.right.x * wRightU, wY, frame.position.z + frame.right.z * wRightU);
@@ -153,7 +168,7 @@ export class TerrainChunkManager {
         posAttr.setXYZ(idx, vx, vy, vz);
         uvAttr.setXY(idx, u / 1.6, s / 1.6);
 
-        // Crisp separation: R = worn single-track dirt trail, G = mossy/grassy banks, B = carved verge lip / rock
+        // Crisp separation: R = worn single-track dirt/gravel, G = mossy/grassy banks, B = exposed rock/cliff crease
         let rMask = 0;
         let gMask = 1;
         let bMask = 0;
@@ -168,12 +183,28 @@ export class TerrainChunkManager {
           bMask = 0.38 * Math.sin(((absU - 1.05) / 0.5) * Math.PI);
         }
 
-        if (w.z > 0.15 && u > 2.8 && u < 17.5) {
-          bMask = Math.max(bMask, w.z * 0.9);
-          gMask *= (1 - w.z * 0.7);
+        // Moss Creek banks
+        if (wCreek > 0.15 && u > 2.8 && u < 17.5) {
+          bMask = Math.max(bMask, wCreek * 0.9);
+          gMask *= 1 - wCreek * 0.7;
         }
+        // Sunset Ridge valley drop-off
         if (w.y > 0.25 && u < -3.0) {
           bMask = Math.max(bMask, w.y * 0.45);
+        }
+        // Boulder Barrens: Staggered Ecotone — ground dries to arid rocky gravel first
+        if (wBarrens > 0.08 && absU > 1.35) {
+          const arid = THREE.MathUtils.clamp(wBarrens * 1.15, 0, 1);
+          gMask *= 1 - arid * 0.88;
+          rMask = Math.max(rMask, arid * 0.85);
+          bMask = Math.max(bMask, arid * 0.52);
+        }
+        // Cliffside Gorge: Sheer exposed dark stratified cliff walls & rocky chasm
+        if (wGorge > 0.10 && absU > 1.35) {
+          const cliff = THREE.MathUtils.clamp(wGorge * 1.2, 0, 1);
+          gMask *= 1 - cliff * 0.92;
+          rMask = Math.max(rMask, cliff * 0.45);
+          bMask = Math.max(bMask, cliff * 0.95);
         }
 
         colAttr.setXYZ(idx, rMask, gMask, bMask);
