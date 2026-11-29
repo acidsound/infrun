@@ -351,14 +351,14 @@ export class PacerCharacter {
         const wristSin = Math.sin(this._wavePhase - 0.45);
 
         // Gently lift & open right shoulder to support the overhead arm
-        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.28 * w, -0.18 * w, 0.0);
+        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.16 * w, -0.18 * w, 0.0);
 
-        // Upper arm points nearly straight up toward the sky (+2.08 rad around local Z) with subtle sway
+        // Upper arm raised high and angled 20 deg outward to the right (+1.73 rad around local Z)
         this._applyLocalDeltaRotation(
           this.bones.rightArm,
           0.08 * w,
           0.0,
-          (2.08 + waveSin * 0.12) * w
+          (1.73 + waveSin * 0.12) * w
         );
 
         // Forearm stays close to her right ear and waves cheerfully inward/outward in the overhead plane
