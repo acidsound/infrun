@@ -18,6 +18,7 @@ export class PhysicalSunsetSky {
         uSunColor: sharedUniforms.uSunColor,
         uHazeColor: sharedUniforms.uHazeColor,
         uMeadowWeight: sharedUniforms.uMeadowWeight,
+        uIsXR: sharedUniforms.uIsXR,
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -32,6 +33,7 @@ export class PhysicalSunsetSky {
         uniform vec3 uSunColor;
         uniform vec3 uHazeColor;
         uniform float uMeadowWeight;
+        uniform float uIsXR;
 
         varying vec3 vDir;
 
@@ -125,6 +127,8 @@ export class PhysicalSunsetSky {
             sky = mix(sky, mistCol * 0.55, smoothstep(0.0, -0.14, y));
           }
 
+          // In WebXR (no desktop post skyExpMask), attenuate sky by 0.86 to match desktop alpine blue & clouds
+          sky *= mix(1.0, 0.86, uIsXR);
           gl_FragColor = vec4(sky, 1.0);
         }
       `,

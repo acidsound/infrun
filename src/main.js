@@ -15,6 +15,7 @@ import { PacerCharacter } from './entities/PacerCharacter.js';
 import { PacerAI } from './entities/PacerAI.js';
 import { LocomotionController } from './xr/LocomotionController.js';
 import { VRGlanceHUD } from './xr/VRGlanceHUD.js';
+import { XRAtmosphereParity } from './xr/XRAtmosphereParity.js';
 import { SoundscapeEngine } from './audio/SoundscapeEngine.js';
 import { TiltShiftPostProcess } from './post/TiltShiftPostProcess.js';
 import { ShareCardGenerator } from './ui/ShareCardGenerator.js';
@@ -57,6 +58,9 @@ renderer.toneMapping = THREE.NoToneMapping; // Handled in TiltShiftPostProcess o
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.xr.enabled = true;
+if (typeof renderer.xr.setFramebufferScaleFactor === 'function') {
+  renderer.xr.setFramebufferScaleFactor(1.15);
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2('#bf8d60', 0.0085);
@@ -142,6 +146,7 @@ const locomotion = new LocomotionController(cameraRig, camera, trailSpline, rend
 });
 
 const vrGlanceHUD = new VRGlanceHUD(cameraRig, renderer);
+const xrAtmosphere = new XRAtmosphereParity(scene);
 const shareCard = new ShareCardGenerator();
 
 // Start inside the trail with full terrain & forest chunks already behind the player (zero void edge!)
@@ -469,7 +474,10 @@ renderer.setAnimationLoop(() => {
     forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z + barrensFogColor.g * wB + gorgeFogColor.g * wG + meadowFogColor.g * wM,
     forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG + meadowFogColor.b * wM
   );
-  scene.fog.density = sharedUniforms.uHazeDensity.value * 0.78;
+  const isXR = renderer.xr.isPresenting;
+  sharedUniforms.uIsXR.value = isXR ? 1.0 : 0.0;
+  // In WebXR, slightly raise exponential fog density to match desktop's fog + post-process aerial haze
+  scene.fog.density = sharedUniforms.uHazeDensity.value * (isXR ? 0.96 : 0.78);
 
   // Smooth lighting shift: dark golden-hour forest -> bright, warm, airy Sunlit Meadow
   const mSmooth = sharedUniforms.uMeadowWeight.value;
@@ -519,6 +527,7 @@ renderer.setAnimationLoop(() => {
   camera.getWorldPosition(cameraWorldPos);
   physicalSky.update(cameraWorldPos);
   vistaRidges.update(cameraWorldPos);
+  xrAtmosphere.update(isXR, cameraWorldPos, sharedUniforms.uSunDir.value);
 
   const speedKmh = locoState.speed * 3.6;
   const zoneName = getDominantZoneName(locoState.biomeWeights);
@@ -556,9 +565,10 @@ renderer.setAnimationLoop(() => {
   debugState.mobileMotionEnabled = locoState.mobileMotionEnabled;
   debugState.lookMode = locoState.lookMode;
 
-  if (renderer.xr.isPresenting) {
+  if (isXR) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    // Calibrated to match desktop TiltShiftPostProcess ACES exposure & gritty filmic dynamic range
+    renderer.toneMappingExposure = THREE.MathUtils.lerp(0.96, 1.04, sharedUniforms.uMeadowWeight.value);
     renderer.render(scene, camera);
   } else {
     renderer.toneMapping = THREE.NoToneMapping;

@@ -11,6 +11,7 @@ export const sharedUniforms = {
   uWindStrength: { value: 1.0 },
   uBiomeWeights: { value: new THREE.Vector3(1, 0, 0) }, // Legacy 3-channel shader uniform (Forest, Ridge, Creek)
   uMeadowWeight: { value: 0.0 },                        // Smooth weight for bright open Sunlit Meadow
+  uIsXR: { value: 0.0 },                                // 1.0 when WebXR stereo rendering is active
   uPlayerPos: { value: new THREE.Vector3() },
 };
 
