@@ -436,8 +436,10 @@ export class FoliageManager {
       let vIdx = forceVariant;
       if (vIdx < 0) {
         const r = rand();
-        if (w.y > 0.45) {
-          vIdx = r < 0.58 ? 1 : r < 0.84 ? 0 : 2;
+        const wBarrens = w.barrens || 0;
+        const wGorge = w.gorge || 0;
+        if (wBarrens + wGorge > 0.35 || w.y > 0.45) {
+          vIdx = r < 0.68 ? 1 : r < 0.88 ? 0 : 2;
         } else if (w.z > 0.45) {
           vIdx = r < 0.45 ? 2 : r < 0.80 ? 0 : 1;
         } else {
@@ -518,16 +520,24 @@ export class FoliageManager {
       const w = frame.biomeWeights;
       const clearing = smoothstep(0.42, 0.82, Math.sin(s * 0.022 + 1.1));
 
+      const wBarrens = w.barrens || 0;
+      const wGorge = w.gorge || 0;
       const side = rand() < 0.5 ? -1 : 1;
       if (w.y > 0.45 && side < 0 && rand() < 0.92) continue;
 
-      const baseDensity = w.x * 0.96 + w.y * 0.30 + w.z * 0.74;
-      const density = baseDensity * (1.0 - clearing * 0.76);
+      const baseDensity =
+        w.x * 0.96 + w.y * 0.30 + w.z * 0.74 + wBarrens * 0.08 + wGorge * 0.24;
+      const density = baseDensity * (1.0 - clearing * 0.72);
       if (rand() > density) continue;
 
-      const minLat = 2.45 + clearing * 9.5;
-      const u = side * (minLat + Math.pow(rand(), 1.12) * 28.0);
+      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5;
+      let u = side * (minLat + Math.pow(rand(), 1.12) * 28.0);
       if (w.z > 0.25 && u > 2.6 && u < 17.0) continue;
+      // Cliffside Gorge: keep trees off the sheer chasm drop (-18..0) and lower vertical cliff face (0..9)
+      if (wGorge > 0.30) {
+        if (u < 0 && u > -21.0) continue;
+        if (u > 0 && u < 9.5) u = 10.0 + rand() * 18.0;
+      }
 
       // Minimum-distance Poisson/blue-noise rejection so trunks never overlap
       let tooClose = false;
@@ -541,7 +551,9 @@ export class FoliageManager {
       }
       if (tooClose) continue;
 
-      const sc = 0.76 + rand() * 0.70;
+      // Staggered Ecotone: trees shrink naturally as they approach arid Barrens / exposed Gorge rims
+      const ecotoneScale = 1.0 - (wBarrens * 0.48 + wGorge * 0.28);
+      const sc = (0.76 + rand() * 0.70) * Math.max(0.42, ecotoneScale);
       if (!addTree(s, u, w, sc)) break;
       placedTrees.push({ s, u, side, sc });
 
@@ -581,9 +593,16 @@ export class FoliageManager {
       const w = frame.biomeWeights;
       const clearing = smoothstep(0.42, 0.82, Math.sin(s * 0.022 + 1.1));
       const side = rand() < 0.5 ? -1 : 1;
+      const wBarrens = w.barrens || 0;
+      const wGorge = w.gorge || 0;
+      // Sparse arid tussocks in Barrens & narrow verge tufts in Cliffside Gorge
+      if (wBarrens > 0.35 && rand() < wBarrens * 0.58) continue;
+      if (wGorge > 0.35 && rand() < wGorge * 0.62) continue;
+
       const isVerge = i < CAPS.grass * 0.6;
       const u = side * (isVerge ? 1.12 + rand() * 2.48 : 3.6 + Math.pow(rand(), 1.3) * 11.5);
       if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+      if (wGorge > 0.30 && (u < -2.3 || u > 2.8)) continue;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(
@@ -604,7 +623,7 @@ export class FoliageManager {
       nGrass++;
 
       // Poppies & pastel wildflowers thrive along clearings, ridge slopes, and trail verges
-      const flowerChance = 0.28 + clearing * 0.35 + w.y * 0.25;
+      const flowerChance = (0.28 + clearing * 0.35 + w.y * 0.25) * (1.0 - (wBarrens * 0.85 + wGorge * 0.78));
       if (nFlowers < CAPS.flowers && rand() < flowerChance) {
         const fSc = 0.55 + rand() * 0.65;
         dummy.scale.set(fSc, fSc * (0.8 + rand() * 0.5), fSc);

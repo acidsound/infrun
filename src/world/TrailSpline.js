@@ -14,6 +14,12 @@ function hash2(ix, iz) {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
+function hash1Int(n) {
+  let x = (n * 1664525 + 1013904223) >>> 0;
+  x = ((x ^ (x >>> 16)) * 2246822507) >>> 0;
+  return (x >>> 0) / 4294967296;
+}
+
 function valueNoise2D(x, z) {
   const ix = Math.floor(x);
   const iz = Math.floor(z);
@@ -59,10 +65,6 @@ function ridgedNoise2D(x, z, octaves = 3) {
   return sum / norm;
 }
 
-/**
- * Domain-warped fBm: warps sample coordinates by low-frequency noise
- * to produce eroded organic embankments rather than periodic sine waves.
- */
 function domainWarpedFbm(s, u, scale = 0.045) {
   const sx = s * scale;
   const su = u * scale;
@@ -72,14 +74,35 @@ function domainWarpedFbm(s, u, scale = 0.045) {
 }
 
 /**
+ * Coherent ecological & geological Biome Transition Graph (Markov Chain):
+ *  0: Spruce Forest   -> Sunset Ridge (1), Moss Creek (2)
+ *  1: Sunset Ridge    -> Boulder Barrens (3), Cliffside Gorge (4), Spruce Forest (0)
+ *  2: Moss Creek      -> Spruce Forest (0), Cliffside Gorge (4)
+ *  3: Boulder Barrens -> Cliffside Gorge (4), Sunset Ridge (1)
+ *  4: Cliffside Gorge -> Moss Creek (2), Boulder Barrens (3), Sunset Ridge (1)
+ */
+const BIOME_TRANSITIONS = {
+  0: [1, 2],
+  1: [3, 4, 0],
+  2: [0, 4],
+  3: [4, 1],
+  4: [2, 3, 1],
+};
+
+// Opening 5-zone arc showcasing every biome in a coherent geological journey
+const OPENING_BIOME_SEQUENCE = [0, 1, 3, 4, 2];
+
+/**
  * Infinite C2-continuous 3D spline generator with arc-length parameterization,
- * uphill/downhill slopes, winding left/right curves, and 3-biome blending:
- * (x = Spruce Forest, y = Sunset Ridge, z = Moss Creek).
+ * 5-biome coherent transition graph with variable zone lengths, staggered ecotone
+ * blending, and coupled set-piece events (creek bridges, gorge crossings, monolith gates).
  */
 export class TrailSpline {
   constructor() {
     this.segmentLength = CONFIG.TRAIL.segmentLength;
     this.nodes = [];
+    this.biomeSegments = [];
+    this.setPieces = [];
     this._pos = new THREE.Vector3(0, 0, 0);
 
     this.nodes.push({
@@ -89,11 +112,96 @@ export class TrailSpline {
       pitch: 0,
     });
 
-    this.ensureGeneratedAhead(450);
+    this.ensureGeneratedAhead(1400);
+  }
+
+  _ensureBiomeSegmentsAhead(targetS) {
+    while (
+      this.biomeSegments.length === 0 ||
+      this.biomeSegments[this.biomeSegments.length - 1].endS < targetS
+    ) {
+      const segIdx = this.biomeSegments.length;
+      const startS = segIdx === 0 ? 0 : this.biomeSegments[segIdx - 1].endS;
+
+      let biome;
+      if (segIdx < OPENING_BIOME_SEQUENCE.length) {
+        biome = OPENING_BIOME_SEQUENCE[segIdx];
+      } else {
+        const prevBiome = this.biomeSegments[segIdx - 1].biome;
+        const prevPrevBiome = segIdx >= 2 ? this.biomeSegments[segIdx - 2].biome : -1;
+        const candidates = BIOME_TRANSITIONS[prevBiome] || [0, 1, 2];
+        // Prefer not immediately bouncing back to prevPrevBiome for richer variety
+        const filtered = candidates.filter((b) => b !== prevPrevBiome);
+        const pool = filtered.length > 0 ? filtered : candidates;
+        const pick = Math.floor(hash1Int(segIdx * 31 + 7) * pool.length);
+        biome = pool[pick];
+      }
+
+      // Variable pacing: 185m..275m per zone (opening segments ~220m..245m for smooth tour)
+      const lenRand = hash1Int(segIdx * 53 + 19);
+      const length =
+        segIdx < OPENING_BIOME_SEQUENCE.length
+          ? Math.round(215 + lenRand * 30)
+          : Math.round(180 + lenRand * 105);
+      const endS = startS + length;
+      const blendLen = Math.min(52, Math.round(length * 0.24));
+
+      const seg = {
+        index: segIdx,
+        biome,
+        startS,
+        endS,
+        length,
+        blendLen,
+      };
+      this.biomeSegments.push(seg);
+
+      // Schedule Coupled Set-Piece Events with ecological/geological causality
+      if (biome === 2) {
+        // Moss Creek: Creek Crossing Set-Piece (stream channel + water + timber footbridge)
+        const bStart = startS + Math.round(length * 0.42);
+        this.setPieces.push({
+          type: 'creek_bridge',
+          biome,
+          startS: bStart,
+          endS: bStart + 26,
+        });
+      } else if (biome === 3) {
+        // Boulder Barrens: Towering Monolith Gate Set-Piece
+        const gStart = startS + Math.round(length * 0.36);
+        this.setPieces.push({
+          type: 'monolith_gate',
+          biome,
+          startS: gStart,
+          endS: gStart + 42,
+        });
+      } else if (biome === 4) {
+        // Cliffside Gorge: Narrow Chasm Timber Bridge over rushing canyon river
+        const cStart = startS + Math.round(length * 0.46);
+        this.setPieces.push({
+          type: 'gorge_bridge',
+          biome,
+          startS: cStart,
+          endS: cStart + 28,
+        });
+      }
+    }
+  }
+
+  /**
+   * Returns a safe starting arc-length S inside the first segment matching biomeIndex (0..4).
+   * Used by Zone Hotkeys (1-5) and debug warpToZone.
+   */
+  getSegmentStartS(biomeIndex) {
+    this._ensureBiomeSegmentsAhead(1600);
+    const seg = this.biomeSegments.find((item) => item.biome === biomeIndex);
+    if (!seg) return 36;
+    return seg.startS + 34;
   }
 
   ensureGeneratedAhead(playerS) {
-    const targetS = playerS + 480;
+    const targetS = playerS + 520;
+    this._ensureBiomeSegmentsAhead(targetS + 300);
     const maxPitchRad = THREE.MathUtils.degToRad(CONFIG.TRAIL.maxPitchDeg);
 
     while (this.nodes[this.nodes.length - 1].s < targetS) {
@@ -132,36 +240,53 @@ export class TrailSpline {
   }
 
   getBiomeWeights(s) {
-    const zoneLen = CONFIG.BIOMES.zoneLength;
-    const blendLen = CONFIG.BIOMES.blendLength;
     const clampedS = Math.max(0, s);
-    const totalCycle = zoneLen * 3;
-    const cycleS = clampedS % totalCycle;
+    this._ensureBiomeSegmentsAhead(clampedS + 200);
 
-    const idx = Math.floor(cycleS / zoneLen);
-    const localS = cycleS - idx * zoneLen;
-
-    const weights = [0, 0, 0];
-    const nextIdx = (idx + 1) % 3;
-
-    if (localS > zoneLen - blendLen) {
-      const t = smoothstep(zoneLen - blendLen, zoneLen, localS);
-      weights[idx] = 1 - t;
-      weights[nextIdx] = t;
-    } else {
-      weights[idx] = 1;
+    let segIdx = 0;
+    for (let i = 0; i < this.biomeSegments.length; i++) {
+      if (clampedS < this.biomeSegments[i].endS) {
+        segIdx = i;
+        break;
+      }
     }
 
-    return new THREE.Vector3(weights[0], weights[1], weights[2]);
+    const seg = this.biomeSegments[segIdx];
+    const nextSeg = this.biomeSegments[segIdx + 1];
+    const weights = [0, 0, 0, 0, 0];
+
+    if (nextSeg && clampedS > seg.endS - seg.blendLen) {
+      const t = smoothstep(seg.endS - seg.blendLen, seg.endS, clampedS);
+      weights[seg.biome] += 1 - t;
+      weights[nextSeg.biome] += t;
+    } else {
+      weights[seg.biome] = 1;
+    }
+
+    return {
+      x: weights[0],       // 0: Spruce Forest
+      y: weights[1],       // 1: Sunset Ridge
+      z: weights[2],       // 2: Moss Creek
+      barrens: weights[3], // 3: Boulder Barrens
+      gorge: weights[4],   // 4: Cliffside Gorge
+      weights,
+    };
+  }
+
+  getSetPieceAt(s) {
+    const clampedS = Math.max(0, s);
+    for (let i = 0; i < this.setPieces.length; i++) {
+      const sp = this.setPieces[i];
+      if (clampedS >= sp.startS && clampedS <= sp.endS) {
+        return sp;
+      }
+    }
+    return null;
   }
 
   isBridgeAt(s) {
-    const zoneLen = CONFIG.BIOMES.zoneLength;
-    const cycleS = Math.max(0, s) % (zoneLen * 3);
-    const idx = Math.floor(cycleS / zoneLen);
-    if (idx !== 2) return false; // Zone 3 = Moss Creek (index 2)
-    const localS = cycleS - idx * zoneLen;
-    return localS >= 95 && localS <= 121;
+    const sp = this.getSetPieceAt(s);
+    return sp !== null && (sp.type === 'creek_bridge' || sp.type === 'gorge_bridge');
   }
 
   _samplePosition(s) {
@@ -207,6 +332,8 @@ export class TrailSpline {
     const crossY = tA.z * tB.x - tA.x * tB.z;
     const curvature = crossY / eps;
 
+    const setPiece = this.getSetPieceAt(clampedS);
+
     return {
       s: clampedS,
       position: p,
@@ -216,14 +343,15 @@ export class TrailSpline {
       curvature,
       pitch,
       biomeWeights: this.getBiomeWeights(clampedS),
-      isBridge: this.isBridgeAt(clampedS),
+      setPiece,
+      isBridge: setPiece !== null && (setPiece.type === 'creek_bridge' || setPiece.type === 'gorge_bridge'),
     };
   }
 
   /**
    * Deterministic lateral terrain height offset relative to spline centerline Y.
-   * Uses domain-warped fBm and ridged multifractal noise outside the carved single-track trail
-   * to create natural eroded embankments, stratified ridge crests, and rocky creek beds.
+   * Blends all 5 biomes with domain-warped fBm, ridged strata, arid boulder barrens,
+   * and dramatic asymmetric cliffside gorge walls & chasms.
    */
   getTerrainHeightOffset(s, lateralU, biomeWeights) {
     const absU = Math.abs(lateralU);
@@ -237,30 +365,39 @@ export class TrailSpline {
       return trough + micro;
     }
 
+    const w = biomeWeights || this.getBiomeWeights(s);
+    const wForest = w.x || 0;
+    const wRidge = w.y || 0;
+    const wCreek = w.z || 0;
+    const wBarrens = w.barrens || 0;
+    const wGorge = w.gorge || 0;
+
     // Crisp raised mossy/grassy verge lip flanking the single-track path
+    // Reduced on the drop-off side of Cliffside Gorge so the cliff ledge feels thrillingly exposed
     const lipBlend = smoothstep(1.12, 1.65, absU);
     const edgeBlend = smoothstep(1.15, 2.7, absU);
     const distOut = Math.max(0, absU - 1.45);
     const lipUndulation = 0.16 + 0.05 * fbm2D(s * 0.12, lateralU * 0.35, 2);
     const lipLift = lipUndulation * lipBlend;
 
-    // Shared domain-warped organic relief + ridged alpine strata
     const warpedFbm = domainWarpedFbm(s, lateralU, 0.042);
     const detailFbm = fbm2D(s * 0.16, lateralU * 0.22, 2);
     const ridged = ridgedNoise2D(s * 0.036 + 11.2, lateralU * 0.055 - 3.4, 3);
     const reliefScale = Math.min(1.0, distOut / 12.0);
 
-    // Zone 1: Spruce Forest — eroded mossy embankments & subtle forest floor mounds
+    const setPiece = this.getSetPieceAt(s);
+    const isBridge = setPiece !== null && (setPiece.type === 'creek_bridge' || setPiece.type === 'gorge_bridge');
+
+    // 0. Spruce Forest — eroded mossy embankments & subtle forest floor mounds
     const forestBase = Math.min(0.28 + distOut * 0.155, 4.4);
     const forestBank =
       lipLift +
       (forestBase + warpedFbm * (0.85 + reliefScale * 1.45) + detailFbm * 0.26) * edgeBlend;
 
-    // Zone 2: Sunset Ridge — dramatic misty valley drop-off on left, stratified ridged hill on right
+    // 1. Sunset Ridge — dramatic misty valley drop-off on left, stratified ridged hill on right
     let ridgeOffset = lipLift;
     if (lateralU < -pathHalf) {
       const drop = -Math.min(distOut * 0.36, 13.5);
-      // Subtle rocky terrace ledges descending into the valley
       const strata = (ridged - 0.5) * (1.1 + reliefScale * 1.8);
       ridgeOffset += (drop + warpedFbm * 1.15 + strata) * edgeBlend;
     } else {
@@ -269,7 +406,7 @@ export class TrailSpline {
       ridgeOffset += (climb + warpedFbm * 0.95 + crest * 0.55 + detailFbm * 0.22) * edgeBlend;
     }
 
-    // Zone 3: Moss Creek — sunken rocky stream channel on the right (+5..+16) or under bridge
+    // 2. Moss Creek — sunken rocky stream channel on the right (+5..+16) or under bridge
     const creekBase = Math.min(0.24 + distOut * 0.125, 3.4);
     let creekOffset =
       lipLift +
@@ -279,13 +416,48 @@ export class TrailSpline {
       const bedRough = (ridged - 0.45) * 0.38;
       creekOffset -= channel * (1.75 - bedRough);
     }
-    if (this.isBridgeAt(s)) {
+    if (isBridge && setPiece.type === 'creek_bridge') {
       const underBridge = 1.0 - smoothstep(1.6, 8.5, absU);
       creekOffset -= underBridge * 1.45;
     }
 
-    const w = biomeWeights || this.getBiomeWeights(s);
-    return forestBank * w.x + ridgeOffset * w.y + creekOffset * w.z;
+    // 3. Boulder Barrens — wide, wind-scoured arid alpine plateau with terraced rocky mounds
+    const barrensTerrace = Math.min(0.18 + distOut * 0.085, 3.6);
+    const barrensSteps = Math.floor((ridged * 3.0)) * 0.35 + (ridged - 0.5) * 1.4;
+    const barrensOffset =
+      lipLift * 0.65 +
+      (barrensTerrace + warpedFbm * (0.95 + reliefScale * 1.55) + barrensSteps * reliefScale + detailFbm * 0.30) *
+        edgeBlend;
+
+    // 4. Cliffside Gorge — dizzying narrow canyon:
+    //    Right (+u): steep towering stratified cliff wall (+18m..+24m) hugging the trail
+    //    Left (-u): sheer chasm drop (-14m..-17m) with rushing river at bottom, rising into opposite cliff wall beyond -18m
+    let gorgeOffset = 0;
+    if (lateralU > pathHalf) {
+      const wallRise = smoothstep(1.25, 11.5, absU) * 16.5 + Math.min(distOut * 0.32, 7.5);
+      const ledgeStrata = Math.sin(absU * 0.85 + s * 0.06) * 0.75 + (ridged - 0.35) * 2.8;
+      gorgeOffset = lipLift * 0.5 + (wallRise + ledgeStrata * reliefScale + warpedFbm * 1.2) * edgeBlend;
+    } else {
+      // Sheer canyon drop on left (-2..-16), then steep opposing canyon cliff wall (-18..-44)
+      const dropRamp = smoothstep(1.25, 7.5, absU);
+      const chasmDepth = -14.8 * dropRamp;
+      const oppositeWall = smoothstep(14.5, 34.0, absU) * 29.0;
+      const canyonNoise = (ridged - 0.4) * 2.4 * reliefScale + warpedFbm * 1.1;
+      gorgeOffset = (chasmDepth + oppositeWall + canyonNoise) * edgeBlend;
+    }
+    if (isBridge && setPiece.type === 'gorge_bridge') {
+      // Deep chasm directly under the gorge crossing bridge
+      const chasmUnder = 1.0 - smoothstep(1.2, 11.0, absU);
+      gorgeOffset -= chasmUnder * 9.5;
+    }
+
+    return (
+      forestBank * wForest +
+      ridgeOffset * wRidge +
+      creekOffset * wCreek +
+      barrensOffset * wBarrens +
+      gorgeOffset * wGorge
+    );
   }
 
   projectToSpline(worldPos, hintS = 0) {
@@ -332,6 +504,7 @@ export class TrailSpline {
       up: frame.up,
       curvature: frame.curvature,
       pitch: frame.pitch,
+      setPiece: frame.setPiece,
       isBridge: frame.isBridge,
       biomeWeights: frame.biomeWeights,
     };

@@ -11,8 +11,14 @@ export const CONFIG = {
   },
   BIOMES: {
     zoneLength: 240,
-    blendLength: 42,
-    names: ['Spruce Forest', 'Sunset Ridge', 'Moss Creek'],
+    blendLength: 48,
+    names: [
+      'Spruce Forest',
+      'Sunset Ridge',
+      'Moss Creek',
+      'Boulder Barrens',
+      'Cliffside Gorge',
+    ],
   },
   PACER: {
     introStartS: -2.2,

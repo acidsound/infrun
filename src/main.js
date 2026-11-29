@@ -413,10 +413,10 @@ window.addEventListener('drop', async (e) => {
   }
 });
 
-// 6. Zone Hotkeys (1-3)
+// 6. Zone Hotkeys (1-5: Spruce Forest, Sunset Ridge, Moss Creek, Boulder Barrens, Cliffside Gorge)
 function warpToZone(zoneIndex) {
-  const clamped = THREE.MathUtils.clamp(zoneIndex, 0, 2);
-  const targetS = clamped * CONFIG.BIOMES.zoneLength + 30;
+  const clamped = THREE.MathUtils.clamp(zoneIndex, 0, CONFIG.BIOMES.names.length - 1);
+  const targetS = trailSpline.getSegmentStartS(clamped);
   trailSpline.ensureGeneratedAhead(targetS);
   locomotion.warpToSplineS(targetS);
   pacerAI.resetNearPlayer(targetS);
@@ -427,6 +427,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') warpToZone(0);
   if (e.code === 'Digit2') warpToZone(1);
   if (e.code === 'Digit3') warpToZone(2);
+  if (e.code === 'Digit4') warpToZone(3);
+  if (e.code === 'Digit5') warpToZone(4);
 });
 
 const debugState = {
@@ -442,12 +444,12 @@ const debugState = {
 window.__INFRUN_DEBUG__ = debugState;
 
 function getDominantZoneName(w) {
-  const arr = [w.x, w.y, w.z];
+  const arr = w.weights || [w.x || 0, w.y || 0, w.z || 0, w.barrens || 0, w.gorge || 0];
   let maxIdx = 0;
-  for (let i = 1; i < 3; i++) {
+  for (let i = 1; i < arr.length; i++) {
     if (arr[i] > arr[maxIdx]) maxIdx = i;
   }
-  return CONFIG.BIOMES.names[maxIdx];
+  return CONFIG.BIOMES.names[maxIdx] || CONFIG.BIOMES.names[0];
 }
 
 let pendingSnapshot = false;
@@ -463,6 +465,8 @@ const cameraWorldPos = new THREE.Vector3();
 const forestFogColor = new THREE.Color('#b68658');
 const ridgeFogColor = new THREE.Color('#c8925e');
 const creekFogColor = new THREE.Color('#a6825c');
+const barrensFogColor = new THREE.Color('#c69464');
+const gorgeFogColor = new THREE.Color('#9c836c');
 
 renderer.setAnimationLoop(() => {
   const now = performance.now() * 0.001;
@@ -478,10 +482,12 @@ renderer.setAnimationLoop(() => {
 
   // Gritty warm atmospheric fog
   const w = locoState.biomeWeights;
+  const wB = w.barrens || 0;
+  const wG = w.gorge || 0;
   scene.fog.color.setRGB(
-    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z,
-    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z,
-    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z
+    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z + barrensFogColor.r * wB + gorgeFogColor.r * wG,
+    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z + barrensFogColor.g * wB + gorgeFogColor.g * wG,
+    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG
   );
   scene.fog.density = sharedUniforms.uHazeDensity.value * 0.78;
 

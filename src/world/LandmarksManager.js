@@ -335,14 +335,51 @@ function buildWeatheredSnagGeometry() {
   return safeMerge(parts);
 }
 
+/**
+ * Towering angular stratified granite monolith / cliff buttress for Boulder Barrens
+ * Monolith Gates and Cliffside Gorge vertical wall overhangs.
+ */
+function buildMonolithGeometry() {
+  const rand = createPRNG(991);
+  const geo = new THREE.CylinderGeometry(0.55, 1.05, 3.8, 7, 5).toNonIndexed();
+  geo.translate(0, 1.75, 0);
+  const pos = geo.attributes.position;
+
+  const planes = [];
+  for (let p = 0; p < 7; p++) {
+    const dir = new THREE.Vector3(rand() * 2 - 1, (rand() - 0.35) * 0.8, rand() * 2 - 1).normalize();
+    const dist = 0.65 + rand() * 0.45;
+    planes.push({ dir, dist });
+  }
+
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+    for (let p = 0; p < planes.length; p++) {
+      const { dir, dist } = planes[p];
+      const proj = v.dot(dir);
+      if (proj > dist) {
+        v.addScaledVector(dir, -(proj - dist) * 0.72);
+      }
+    }
+    const strata = Math.sin(v.y * 4.2) * 0.09;
+    v.x += strata;
+    v.z -= strata * 0.7;
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 const CAPS = {
   rootPerVariant: 14,
-  boulderPerVariant: 6,
-  megaBoulderPerVariant: 2,
+  boulderPerVariant: 10,
+  megaBoulderPerVariant: 5,
+  monolith: 10,
   logPerVariant: 4,
-  cairn: 3,
-  snag: 4,
-  bridge: 9,
+  cairn: 4,
+  snag: 5,
+  bridge: 10,
 };
 
 const ROCK_TINTS = [
@@ -371,6 +408,7 @@ export class LandmarksManager {
         buildStratifiedRockGeometry(2),
       ],
       logs: [buildFallenLogGeometry(0), buildFallenLogGeometry(1)],
+      monolith: buildMonolithGeometry(),
       cairn: buildTrailCairnGeometry(),
       snag: buildWeatheredSnagGeometry(),
       bridge: buildBridgeSectionGeo(),
@@ -406,6 +444,7 @@ export class LandmarksManager {
       mega2: this._makeInstanced(this.geos.rocks[2], this.materials.rock, CAPS.megaBoulderPerVariant, true, true),
       log0: this._makeInstanced(this.geos.logs[0], this.materials.bark, CAPS.logPerVariant, true, true),
       log1: this._makeInstanced(this.geos.logs[1], this.materials.bark, CAPS.logPerVariant, true, true),
+      monolith: this._makeInstanced(this.geos.monolith, this.materials.rock, CAPS.monolith, true, true),
       cairn: this._makeInstanced(this.geos.cairn, this.materials.rock, CAPS.cairn, true, true),
       snag: this._makeInstanced(this.geos.snag, this.materials.bark, CAPS.snag, true, true),
       bridge: this._makeInstanced(this.geos.bridge, this.materials.woodBridge, CAPS.bridge, true, true),
@@ -430,6 +469,7 @@ export class LandmarksManager {
     const nBoulder = [0, 0, 0];
     const nMega = [0, 0, 0];
     const nLog = [0, 0];
+    let nMonolith = 0;
     let nCairn = 0;
     let nSnag = 0;
     let nBridge = 0;
@@ -468,48 +508,110 @@ export class LandmarksManager {
       roots[vIdx].setMatrixAt(nRoot[vIdx]++, dummy.matrix);
     }
 
-    // 3. Stratified faceted boulders along banks & creek bed
-    for (let i = 0; i < 10; i++) {
+    // 3. Stratified faceted boulders along banks, creek bed, talus barrens & gorge ledges
+    for (let i = 0; i < 20; i++) {
       const vIdx = Math.floor(rand() * 3);
       if (nBoulder[vIdx] >= CAPS.boulderPerVariant) continue;
       const s = startS + rand() * (endS - startS);
       const f = this.trailSpline.getFrameAt(s);
       if (f.isBridge) continue;
-      const side = rand() < 0.5 ? -1 : 1;
-      const u = side * (1.85 + rand() * 12.5);
+      const wBarrens = f.biomeWeights.barrens || 0;
+      const wGorge = f.biomeWeights.gorge || 0;
+      const chance = 0.45 + wBarrens * 0.52 + wGorge * 0.35;
+      if (rand() > chance) continue;
+
+      const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
+      const u = side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
       const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
       dummy.position.set(f.position.x + f.right.x * u, y - 0.14, f.position.z + f.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
-      dummy.scale.set(0.55 + rand() * 1.05, 0.45 + rand() * 0.68, 0.55 + rand() * 1.05);
+      const bScale = 1.0 + wBarrens * 0.45;
+      dummy.scale.set((0.55 + rand() * 1.05) * bScale, (0.45 + rand() * 0.68) * bScale, (0.55 + rand() * 1.05) * bScale);
       dummy.updateMatrix();
 
       const idx = nBoulder[vIdx]++;
       boulders[vIdx].setMatrixAt(idx, dummy.matrix);
-      const tintIdx = f.biomeWeights.z > 0.45 ? 3 : Math.floor(rand() * 3);
+      const tintIdx = f.biomeWeights.z > 0.45 || wGorge > 0.45 ? 3 : Math.floor(rand() * 3);
       tmpColor.copy(ROCK_TINTS[tintIdx]).multiplyScalar(0.88 + rand() * 0.24);
       boulders[vIdx].setColorAt(idx, tmpColor);
     }
 
-    // 4. Dramatic large stratified rocky outcrops / mega boulders
-    for (let i = 0; i < 4; i++) {
-      if (rand() > 0.68) continue;
-      const vIdx = Math.floor(rand() * 3);
-      if (nMega[vIdx] >= CAPS.megaBoulderPerVariant) continue;
+    // 4. Dramatic large stratified rocky outcrops / mega boulders (dense in Boulder Barrens)
+    for (let i = 0; i < 11; i++) {
       const s = startS + rand() * (endS - startS);
       const f = this.trailSpline.getFrameAt(s);
       if (f.isBridge) continue;
-      const side = rand() < 0.5 ? -1 : 1;
-      const u = side * (5.0 + rand() * 17.0);
+      const wBarrens = f.biomeWeights.barrens || 0;
+      const wGorge = f.biomeWeights.gorge || 0;
+      const chance = 0.26 + wBarrens * 0.72 + wGorge * 0.42;
+      if (rand() > chance) continue;
+
+      const vIdx = Math.floor(rand() * 3);
+      if (nMega[vIdx] >= CAPS.megaBoulderPerVariant) continue;
+      const side = wGorge > 0.4 ? 1 : rand() < 0.5 ? -1 : 1;
+      const u = side * (wGorge > 0.4 ? 3.4 + rand() * 9.5 : 4.2 + rand() * (17.0 + wBarrens * 10.0));
       const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.65, f.position.z + f.right.z * u);
+      dummy.position.set(f.position.x + f.right.x * u, y - 0.75, f.position.z + f.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
-      dummy.scale.set(2.5 + rand() * 3.0, 2.0 + rand() * 2.8, 2.3 + rand() * 2.8);
+      const mBoost = 1.0 + wBarrens * 0.55;
+      dummy.scale.set((2.5 + rand() * 3.0) * mBoost, (2.0 + rand() * 2.8) * mBoost, (2.3 + rand() * 2.8) * mBoost);
       dummy.updateMatrix();
 
       const idx = nMega[vIdx]++;
       megas[vIdx].setMatrixAt(idx, dummy.matrix);
-      tmpColor.copy(ROCK_TINTS[Math.floor(rand() * ROCK_TINTS.length)]).multiplyScalar(0.86 + rand() * 0.24);
+      tmpColor.copy(ROCK_TINTS[Math.floor(rand() * ROCK_TINTS.length)]).multiplyScalar(0.84 + rand() * 0.26);
       megas[vIdx].setColorAt(idx, tmpColor);
+    }
+
+    // 4b. Towering Monoliths: Boulder Barrens Monolith Gate Set-Piece + Cliffside Gorge Wall Buttresses
+    for (let i = 0; i < 8 && nMonolith < CAPS.monolith; i++) {
+      const s = startS + (i + 0.5) * ((endS - startS) / 8);
+      const f = this.trailSpline.getFrameAt(s);
+      if (f.isBridge) continue;
+      const wBarrens = f.biomeWeights.barrens || 0;
+      const wGorge = f.biomeWeights.gorge || 0;
+      const isGate = f.setPiece && f.setPiece.type === 'monolith_gate';
+
+      if (isGate && i % 2 === 0) {
+        // Coupled Monolith Gate: towering granite pillars framing both sides of the barrens trail
+        for (const side of [-1, 1]) {
+          if (nMonolith >= CAPS.monolith) break;
+          const u = side * (3.8 + rand() * 2.6);
+          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
+          dummy.position.set(f.position.x + f.right.x * u, y - 0.8, f.position.z + f.right.z * u);
+          dummy.rotation.set((rand() - 0.5) * 0.16, rand() * Math.PI * 2, -side * (0.08 + rand() * 0.14));
+          dummy.scale.set(1.8 + rand() * 1.1, 2.0 + rand() * 1.3, 1.7 + rand() * 1.0);
+          dummy.updateMatrix();
+          slot.monolith.setMatrixAt(nMonolith, dummy.matrix);
+          tmpColor.copy(ROCK_TINTS[Math.floor(rand() * 3)]).multiplyScalar(0.86 + rand() * 0.20);
+          slot.monolith.setColorAt(nMonolith, tmpColor);
+          nMonolith++;
+        }
+      } else if (wBarrens > 0.35 && rand() < 0.45) {
+        const side = rand() < 0.5 ? -1 : 1;
+        const u = side * (7.5 + rand() * 20.0);
+        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
+        dummy.position.set(f.position.x + f.right.x * u, y - 0.9, f.position.z + f.right.z * u);
+        dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.22);
+        dummy.scale.set(2.0 + rand() * 1.6, 2.2 + rand() * 1.8, 1.8 + rand() * 1.4);
+        dummy.updateMatrix();
+        slot.monolith.setMatrixAt(nMonolith, dummy.matrix);
+        tmpColor.copy(ROCK_TINTS[Math.floor(rand() * 3)]).multiplyScalar(0.85 + rand() * 0.22);
+        slot.monolith.setColorAt(nMonolith, tmpColor);
+        nMonolith++;
+      } else if (wGorge > 0.35 && rand() < 0.62) {
+        // Protruding cliff buttresses hugging the sheer right gorge wall (+u) for dramatic rocky overhang silhouettes
+        const u = 3.2 + rand() * 5.2;
+        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights) - 2.2;
+        dummy.position.set(f.position.x + f.right.x * u, y, f.position.z + f.right.z * u);
+        dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, 0.10 + rand() * 0.16);
+        dummy.scale.set(1.9 + rand() * 1.4, 2.8 + rand() * 2.2, 1.8 + rand() * 1.4);
+        dummy.updateMatrix();
+        slot.monolith.setMatrixAt(nMonolith, dummy.matrix);
+        tmpColor.copy(ROCK_TINTS[3]).multiplyScalar(0.82 + rand() * 0.22);
+        slot.monolith.setColorAt(nMonolith, tmpColor);
+        nMonolith++;
+      }
     }
 
     // 5. Splintered fallen mossy logs
@@ -533,7 +635,9 @@ export class LandmarksManager {
     if (rand() < 0.55 && nCairn < CAPS.cairn) {
       const s = startS + rand() * (endS - startS);
       const f = this.trailSpline.getFrameAt(s);
-      if (!f.isBridge && (f.biomeWeights.y > 0.25 || (f.biomeWeights.x < 0.85 && f.biomeWeights.z < 0.85))) {
+      const wBarrens = f.biomeWeights.barrens || 0;
+      const wGorge = f.biomeWeights.gorge || 0;
+      if (!f.isBridge && (f.biomeWeights.y > 0.25 || wBarrens > 0.25 || wGorge > 0.25 || (f.biomeWeights.x < 0.85 && f.biomeWeights.z < 0.85))) {
         const side = f.biomeWeights.y > 0.4 ? -1 : rand() < 0.5 ? -1 : 1;
         const u = side * (1.75 + rand() * 1.1);
         const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
@@ -573,6 +677,7 @@ export class LandmarksManager {
       boulders[v].count = nBoulder[v];
       megas[v].count = nMega[v];
     }
+    slot.monolith.count = nMonolith;
     slot.cairn.count = nCairn;
     slot.snag.count = nSnag;
     slot.bridge.count = nBridge;

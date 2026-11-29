@@ -46,6 +46,21 @@
 
 ---
 
+
+### 2.4 5개 바이옴 전이 그래프 & 인과적 세트피스 (`TrailSpline.js`, `TerrainChunkManager.js`, `LandmarksManager.js`, `FoliageManager.js`)
+- **바이옴 전이 그래프 (Biome Transition Graph + Variable Pacing)**: 고정 `240m` 3구간 순환을 해제하고, 가변 길이(`180~285m`)와 생태적·지질학적 인접 그래프(`BIOME_TRANSITIONS`)로 5개 바이옴을 자연스럽게 연결합니다.
+  - `Spruce Forest (1)` ↔ `Sunset Ridge (2)` / `Moss Creek (3)`
+  - `Sunset Ridge (2)` → `Boulder Barrens (4)` / `Cliffside Gorge (5)` / `Spruce Forest (1)`
+  - `Boulder Barrens (4)` → `Cliffside Gorge (5)` / `Sunset Ridge (2)`
+  - `Cliffside Gorge (5)` → `Moss Creek (3)` / `Boulder Barrens (4)` / `Sunset Ridge (2)`
+  - 첫 5개 구간은 `Spruce Forest → Sunset Ridge → Boulder Barrens → Cliffside Gorge → Moss Creek` 순서로 모든 바이옴을 한 번에 경험할 수 있게 구성했습니다.
+- **신규 바이옴 2종**:
+  - **`Boulder Barrens` (거석 황무지, 숫자키 `4`)**: 지면이 먼저 건조한 자갈·암반으로 바뀌고 나무가 왜소해지다 사라지는 **단계적 전이대(Staggered Ecotone)**, 고밀도 각진 대형 암석·모놀리스, 돌무더기(Cairn) 배치.
+  - **`Cliffside Gorge` (아찔한 절벽 좁은 협곡, 숫자키 `5`)**: 우측(`+u`)은 18~24m 높이의 수직 층상 암벽과 돌출 암석 버트레스, 좌측(`-u`)은 -15m 깊이로 떨어지는 협곡 벼랑과 하부 강물(`TerrainChunkManager` 수면 스트립 + `SoundscapeEngine` 계곡 물소리), 건너편 협곡 반대벽이 시야를 감싸는 좁은 절벽 트레일.
+- **인과적 세트피스 (Coupled Set-Pieces)**: `TrailSpline.setPieces`에 구간별로 `creek_bridge`(개울+목교), `monolith_gate`(거석 관문), `gorge_bridge`(협곡 벼랑 횡단 목교)를 예약해 지형·수면·구조물이 항상 개연성 있게 맞물려 생성됩니다.
+
+---
+
 ## 3. 향후 작업 시 바로 쓸 수 있는 3D 아티스트 프롬프트 템플릿
 
 앞으로 새 바이옴(예: 가을 자작나무 숲, 설산, 해안 절벽)이나 신규 프롭을 AI와 함께 추가할 때 아래 블록을 그대로 참고해 지시하면 품질이 안정적으로 유지됩니다.
@@ -80,4 +95,4 @@ Do not use uniform cylinder trunks, smooth potato-shaped icosahedron boulders, i
    ```
    브라우저에서 `http://localhost:8080/?t=2` 접속 후 콘솔 에러가 없는지 확인합니다.
 3. **3개 바이옴 시각 점검**:
-   키보드 `1`(`Spruce Forest`), `2`(`Sunset Ridge`), `3`(`Moss Creek`) 또는 콘솔에서 `window.__INFRUN_DEBUG__.warpToZone(0 | 1 | 2)`를 호출해 나무 아키타입, 각진 바위·이끼, 목교 널빤지, 돌무더기/고사목, 원경 산맥, 원거리 선명도를 확인합니다.
+   키보드 `1`(`Spruce Forest`), `2`(`Sunset Ridge`), `3`(`Moss Creek`), `4`(`Boulder Barrens`), `5`(`Cliffside Gorge`) 또는 콘솔에서 `window.__INFRUN_DEBUG__.warpToZone(0..4)`를 호출해 나무 아키타입, 각진 바위·이끼, 목교 널빤지, 돌무더기/고사목, 원경 산맥, 원거리 선명도를 확인합니다.
