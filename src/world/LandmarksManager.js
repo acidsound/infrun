@@ -372,23 +372,23 @@ function buildMonolithGeometry() {
 }
 
 /**
- * Rustic 2-rail weathered wooden pasture fence section (3.0m) for Sunlit Meadow.
+ * Plumb vertical timber fence post (sunk 0.25m into terrain so it never floats on slopes).
  */
-function buildPastureFenceGeo() {
-  const rand = createPRNG(515);
+function buildFencePostGeo() {
+  const post = new THREE.BoxGeometry(0.14, 1.26, 0.14);
+  post.translate(0, 0.38, 0);
+  return post;
+}
+
+/**
+ * Unit-length (1.0m along +Z from z=0..1) twin wooden rail span connecting Post A -> Post B
+ * via exact 3D lookAt() + Z-scaling so rails hug every uphill/downhill slope seamlessly.
+ */
+function buildFenceRailPairGeo() {
   const parts = [];
-
-  // Sturdy hewn timber fence post at start of section
-  const post = new THREE.BoxGeometry(0.13, 1.12, 0.13);
-  post.rotateZ((rand() - 0.5) * 0.04);
-  post.translate(0, 0.48, -1.5);
-  parts.push(post);
-
-  // Twin weathered horizontal rails spanning 3.05m along Z
-  for (const ry of [0.46, 0.86]) {
-    const rail = new THREE.BoxGeometry(0.06, 0.11, 3.06);
-    rail.rotateX((rand() - 0.5) * 0.015);
-    rail.translate(0.05, ry, 0);
+  for (const ry of [0.44, 0.82]) {
+    const rail = new THREE.BoxGeometry(0.065, 0.11, 1.04);
+    rail.translate(0, ry, 0.5);
     parts.push(rail);
   }
   return safeMerge(parts);
@@ -416,11 +416,12 @@ const CAPS = {
   rootPerVariant: 14,
   boulderPerVariant: 10,
   megaBoulderPerVariant: 5,
-  monolith: 10,
+  monolith: 16,
   logPerVariant: 4,
   cairn: 4,
   snag: 5,
-  fence: 18,
+  fencePost: 32,
+  fenceRail: 24,
   pebbles: 26,
   bridge: 10,
 };
@@ -454,7 +455,8 @@ export class LandmarksManager {
       monolith: buildMonolithGeometry(),
       cairn: buildTrailCairnGeometry(),
       snag: buildWeatheredSnagGeometry(),
-      fence: buildPastureFenceGeo(),
+      fencePost: buildFencePostGeo(),
+      fenceRail: buildFenceRailPairGeo(),
       pebbles: buildTrailPebbleClusterGeo(),
       bridge: buildBridgeSectionGeo(),
     };
@@ -492,7 +494,8 @@ export class LandmarksManager {
       monolith: this._makeInstanced(this.geos.monolith, this.materials.rock, CAPS.monolith, true, true),
       cairn: this._makeInstanced(this.geos.cairn, this.materials.rock, CAPS.cairn, true, true),
       snag: this._makeInstanced(this.geos.snag, this.materials.bark, CAPS.snag, true, true),
-      fence: this._makeInstanced(this.geos.fence, this.materials.woodBridge, CAPS.fence, true, true),
+      fencePost: this._makeInstanced(this.geos.fencePost, this.materials.woodBridge, CAPS.fencePost, true, true),
+      fenceRail: this._makeInstanced(this.geos.fenceRail, this.materials.woodBridge, CAPS.fenceRail, true, true),
       pebbles: this._makeInstanced(this.geos.pebbles, this.materials.rock, CAPS.pebbles, false, true),
       bridge: this._makeInstanced(this.geos.bridge, this.materials.woodBridge, CAPS.bridge, true, true),
     };
@@ -505,6 +508,7 @@ export class LandmarksManager {
 
     const rand = createPRNG(chunkIndex * 47 + 19);
     const dummy = new THREE.Object3D();
+    dummy.rotation.order = 'YXZ';
     const tmpColor = new THREE.Color();
 
     const roots = [slot.root0, slot.root1];
@@ -519,7 +523,8 @@ export class LandmarksManager {
     let nMonolith = 0;
     let nCairn = 0;
     let nSnag = 0;
-    let nFence = 0;
+    let nFencePost = 0;
+    let nFenceRail = 0;
     let nPebbles = 0;
     let nBridge = 0;
 
@@ -570,8 +575,12 @@ export class LandmarksManager {
       const chance = (0.45 + wBarrens * 0.52 + wGorge * 0.35) * (1.0 - wMeadow * 0.85);
       if (rand() > chance) continue;
 
-      const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
-      const u = side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
+      const isCreek = f.biomeWeights.z > 0.35;
+      const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : isCreek ? (rand() < 0.75 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
+      const u =
+        isCreek && side > 0
+          ? 3.4 + rand() * 11.8 // Shoreline & partially submerged stream rocks in Moss Creek
+          : side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
       const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
       dummy.position.set(f.position.x + f.right.x * u, y - 0.14, f.position.z + f.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
@@ -650,16 +659,18 @@ export class LandmarksManager {
         tmpColor.copy(ROCK_TINTS[Math.floor(rand() * 3)]).multiplyScalar(0.85 + rand() * 0.22);
         slot.monolith.setColorAt(nMonolith, tmpColor);
         nMonolith++;
-      } else if (wGorge > 0.35 && rand() < 0.62) {
-        // Protruding cliff buttresses hugging the sheer right gorge wall (+u) for dramatic rocky overhang silhouettes
-        const u = 3.2 + rand() * 5.2;
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights) - 2.2;
+      } else if (wGorge > 0.35 && rand() < 0.88) {
+        // Protruding cliff buttresses on BOTH right gorge wall (+3..+8m) AND left opposite canyon wall (-16..-29m)
+        const isLeftWall = i % 2 === 1;
+        const u = isLeftWall ? -(16.5 + rand() * 12.0) : 3.2 + rand() * 5.2;
+        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights) - 2.4;
         dummy.position.set(f.position.x + f.right.x * u, y, f.position.z + f.right.z * u);
-        dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, 0.10 + rand() * 0.16);
-        dummy.scale.set(1.9 + rand() * 1.4, 2.8 + rand() * 2.2, 1.8 + rand() * 1.4);
+        dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, isLeftWall ? -(0.08 + rand() * 0.14) : 0.10 + rand() * 0.16);
+        const sBoost = isLeftWall ? 1.60 : 1.0;
+        dummy.scale.set((1.9 + rand() * 1.4) * sBoost, (2.8 + rand() * 2.2) * sBoost, (1.8 + rand() * 1.4) * sBoost);
         dummy.updateMatrix();
         slot.monolith.setMatrixAt(nMonolith, dummy.matrix);
-        tmpColor.copy(ROCK_TINTS[3]).multiplyScalar(0.82 + rand() * 0.22);
+        tmpColor.copy(ROCK_TINTS[isLeftWall ? 1 : 3]).multiplyScalar(0.82 + rand() * 0.22);
         slot.monolith.setColorAt(nMonolith, tmpColor);
         nMonolith++;
       }
@@ -720,35 +731,56 @@ export class LandmarksManager {
       slot.snag.setMatrixAt(nSnag++, dummy.matrix);
     }
 
-    // 8. Rustic Wooden Pasture Fences lining Sunlit Meadow dirt path (staggered alternating stretches)
-    for (let s = startS; s < endS && nFence < CAPS.fence; s += 3.0) {
-      const f = this.trailSpline.getFrameAt(s);
-      if (f.isBridge) continue;
-      const wMeadow = f.biomeWeights.meadow || 0;
-      if (wMeadow < 0.45) continue;
+    // 8. Plumb Vertical Posts + Point-to-Point Slope-Hugging Rails for Sunlit Meadow Fences
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const railDummy = new THREE.Object3D();
+    const fenceStep = 3.0;
+    for (let s = startS; s < endS; s += fenceStep) {
+      const f0 = this.trailSpline.getFrameAt(s);
+      const f1 = this.trailSpline.getFrameAt(s + fenceStep);
+      if (f0.isBridge || f1.isBridge) continue;
+      if ((f0.biomeWeights.meadow || 0) < 0.45 || (f1.biomeWeights.meadow || 0) < 0.45) continue;
 
-      const yaw = Math.atan2(-f.tangent.x, -f.tangent.z);
-      // Staggered organic stretches: right fence, then gap, then left fence curving along bends
-      const rightOn = Math.sin(s * 0.045 + 0.5) > -0.25;
+      const rightOn = Math.sin(s * 0.045 + 0.5) > -0.20;
       const leftOn = Math.sin(s * 0.045 + 2.8) > 0.15;
+      const yaw0 = Math.atan2(-f0.tangent.x, -f0.tangent.z);
 
-      if (rightOn && nFence < CAPS.fence) {
-        const u = 2.45;
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-        dummy.position.set(f.position.x + f.right.x * u, y - 0.04, f.position.z + f.right.z * u);
-        dummy.rotation.set(-f.pitch, yaw, 0);
+      for (const side of [1, -1]) {
+        if (side === 1 && !rightOn) continue;
+        if (side === -1 && !leftOn) continue;
+        if (nFencePost >= CAPS.fencePost || nFenceRail >= CAPS.fenceRail) continue;
+
+        const u = side * 2.35;
+        const y0 = f0.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f0.biomeWeights);
+        const y1 = f1.position.y + this.trailSpline.getTerrainHeightOffset(s + fenceStep, u, f1.biomeWeights);
+        pA.set(f0.position.x + f0.right.x * u, y0, f0.position.z + f0.right.z * u);
+        pB.set(f1.position.x + f1.right.x * u, y1, f1.position.z + f1.right.z * u);
+
+        // Plumb vertical post at pA (strictly upright along world +Y, never tilted by hill pitch)
+        dummy.position.copy(pA);
+        dummy.rotation.set(0, yaw0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        slot.fence.setMatrixAt(nFence++, dummy.matrix);
-      }
-      if (leftOn && nFence < CAPS.fence) {
-        const u = -2.45;
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-        dummy.position.set(f.position.x + f.right.x * u, y - 0.04, f.position.z + f.right.z * u);
-        dummy.rotation.set(-f.pitch, yaw + Math.PI, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        slot.fence.setMatrixAt(nFence++, dummy.matrix);
+        slot.fencePost.setMatrixAt(nFencePost++, dummy.matrix);
+
+        // Also place closing end-post at pB on the last step of the chunk or stretch
+        if (s + fenceStep >= endS && nFencePost < CAPS.fencePost) {
+          dummy.position.copy(pB);
+          dummy.rotation.set(0, yaw0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          slot.fencePost.setMatrixAt(nFencePost++, dummy.matrix);
+        }
+
+        // Exact point-to-point twin rails spanning pA -> pB along any slope or curve
+        const dist = pA.distanceTo(pB);
+        railDummy.position.copy(pA);
+        railDummy.up.set(0, 1, 0);
+        railDummy.lookAt(pB);
+        railDummy.scale.set(1, 1, dist);
+        railDummy.updateMatrix();
+        slot.fenceRail.setMatrixAt(nFenceRail++, railDummy.matrix);
       }
     }
 
@@ -788,7 +820,8 @@ export class LandmarksManager {
     slot.monolith.count = nMonolith;
     slot.cairn.count = nCairn;
     slot.snag.count = nSnag;
-    slot.fence.count = nFence;
+    slot.fencePost.count = nFencePost;
+    slot.fenceRail.count = nFenceRail;
     slot.pebbles.count = nPebbles;
     slot.bridge.count = nBridge;
 

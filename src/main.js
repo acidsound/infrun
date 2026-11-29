@@ -92,10 +92,10 @@ scene.add(hemiLight);
 
 const sunLight = new THREE.DirectionalLight('#ffdfa6', 2.95);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 95;
-const shadowExtent = 22;
+const shadowExtent = 34;
 sunLight.shadow.camera.left = -shadowExtent;
 sunLight.shadow.camera.right = shadowExtent;
 sunLight.shadow.camera.top = shadowExtent;
@@ -489,7 +489,7 @@ renderer.setAnimationLoop(() => {
 
   // Texel-snapped directional shadow frustum following player
   const sunDir = sharedUniforms.uSunDir.value;
-  const texelSize = (shadowExtent * 2) / 1024;
+  const texelSize = (shadowExtent * 2) / 2048;
   const snapX = Math.round(locoState.worldPos.x / texelSize) * texelSize;
   const snapZ = Math.round(locoState.worldPos.z / texelSize) * texelSize;
   sunLight.target.position.set(snapX, locoState.worldPos.y, snapZ - 10);

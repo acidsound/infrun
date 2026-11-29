@@ -121,8 +121,9 @@ function transferSphericalNormals(geo, centerY, scaleY = 1.0, blend = 0.78) {
 
 function buildSpruceArchetype(variant) {
   const rand = createPRNG(variant * 911 + 42);
-  const heights = [17.2, 15.0, 15.8];
-  const baseRadii = [0.32, 0.27, 0.40];
+  // 0 & 1: Tall clean-trunk Ponderosa/Scots pines (open eye-level sightlines); 2: slender alpine spruce
+  const heights = [21.5, 19.5, 15.8];
+  const baseRadii = [0.36, 0.31, 0.34];
   const leans = [
     [0.24, -0.14],
     [0.95, 0.35],
@@ -169,9 +170,10 @@ function buildSpruceArchetype(variant) {
   }
 
   const canopyParts = [];
-  const startFrac = variant === 1 ? 0.30 : variant === 2 ? 0.13 : 0.17;
-  const tiers = variant === 0 ? 11 : variant === 1 ? 9 : 10;
-  const maxWidth = variant === 0 ? 2.95 : variant === 1 ? 2.65 : 3.65;
+  // High-canopy Ponderosa pines (variants 0 & 1) start foliage at 54-62% height for open sunlit trunk corridors
+  const startFrac = variant === 0 ? 0.54 : variant === 1 ? 0.62 : 0.16;
+  const tiers = variant === 0 ? 7 : variant === 1 ? 6 : 10;
+  const maxWidth = variant === 0 ? 3.25 : variant === 1 ? 2.90 : 2.75;
 
   for (let ti = 0; ti < tiers; ti++) {
     const frac = ti / (tiers - 1);
@@ -294,48 +296,122 @@ function buildFernArchetype(variant) {
  * Creates continuous, soft ground-hugging grass cover so foliage blends seamlessly
  * into the terrain instead of looking like stiff stalks poked into bare dirt.
  */
-function buildShortTurfGeometry() {
-  const parts = [];
-  const count = 5;
-  for (let i = 0; i < count; i++) {
-    const ang = (i / count) * Math.PI * 2 + 0.2;
-    const p = new THREE.PlaneGeometry(1.38, 0.38, 1, 2);
-    p.translate(0, 0.18, 0);
-    const pos = p.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.38;
-      pos.setZ(v, u * u * 0.14);
+/**
+ * Builds clean 3D tapered, pointed grass blade clusters (zero foxtails, zero alpha cards).
+ * Each blade tapers smoothly from a grounded root to a fine pointed tip with vertex color shading.
+ */
+function buildGrassBladeClusterGeometry(bladeCount, minH, maxH, spreadR, seed) {
+  const rand = createPRNG(seed);
+  const segs = 3; // 3 height segments: 2 quads + 1 pointed tip triangle = 5 tris/blade
+  const vertsPerBlade = segs * 2 + 1;
+  const totalVerts = bladeCount * vertsPerBlade;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices = [];
+
+  const rootCol = new THREE.Color('#4a5e32');
+  const tipCol = new THREE.Color('#d6e2a8');
+  const tmpCol = new THREE.Color();
+
+  for (let b = 0; b < bladeCount; b++) {
+    const baseIdx = b * vertsPerBlade;
+    const ox = (rand() - 0.5) * 2.0 * spreadR;
+    const oz = (rand() - 0.5) * 2.0 * spreadR;
+    const yaw = rand() * Math.PI * 2;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+
+    const h = minH + rand() * (maxH - minH);
+    const baseW = 0.015 + rand() * 0.012;
+    const bend = (0.10 + rand() * 0.18) * h;
+
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      const hw = baseW * 0.5 * (1.0 - t * 0.78);
+      const y = h * t;
+      const forward = bend * t * t;
+
+      tmpCol.copy(rootCol).lerp(tipCol, Math.pow(t, 0.85));
+
+      for (let side = 0; side < 2; side++) {
+        const lx = (side === 0 ? -hw : hw);
+        const lz = forward;
+        const wx = ox + lx * cosY - lz * sinY;
+        const wz = oz + lx * sinY + lz * cosY;
+
+        const vi = baseIdx + s * 2 + side;
+        positions[vi * 3 + 0] = wx;
+        positions[vi * 3 + 1] = y;
+        positions[vi * 3 + 2] = wz;
+        normals[vi * 3 + 0] = 0;
+        normals[vi * 3 + 1] = 0.92;
+        normals[vi * 3 + 2] = 0.38;
+        uvs[vi * 2 + 0] = side;
+        uvs[vi * 2 + 1] = t;
+        colors[vi * 3 + 0] = tmpCol.r;
+        colors[vi * 3 + 1] = tmpCol.g;
+        colors[vi * 3 + 2] = tmpCol.b;
+      }
     }
-    p.computeVertexNormals();
-    p.rotateX(0.24 + (i % 2) * 0.12);
-    p.rotateY(ang);
-    p.translate(Math.cos(ang) * 0.22, 0, Math.sin(ang) * 0.22);
-    parts.push(p);
+
+    // Fine pointed tip vertex (t = 1.0)
+    const tipVi = baseIdx + segs * 2;
+    const tipLz = bend;
+    positions[tipVi * 3 + 0] = ox - tipLz * sinY;
+    positions[tipVi * 3 + 1] = h;
+    positions[tipVi * 3 + 2] = oz + tipLz * cosY;
+    normals[tipVi * 3 + 0] = 0;
+    normals[tipVi * 3 + 1] = 0.96;
+    normals[tipVi * 3 + 2] = 0.28;
+    uvs[tipVi * 2 + 0] = 0.5;
+    uvs[tipVi * 2 + 1] = 1.0;
+    colors[tipVi * 3 + 0] = tipCol.r;
+    colors[tipVi * 3 + 1] = tipCol.g;
+    colors[tipVi * 3 + 2] = tipCol.b;
+
+    for (let s = 0; s < segs - 1; s++) {
+      const a = baseIdx + s * 2;
+      const b0 = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b0, c, b0, d, c);
+    }
+    const lastL = baseIdx + (segs - 1) * 2;
+    indices.push(lastL, lastL + 1, tipVi);
   }
-  const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.08, 1.2, 0.72);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
 }
 
-/**
- * Soft mid-height swaying field grass (0.58m, natural organic arch).
- */
+function buildShortTurfGeometry() {
+  // Ultra-dense fine-bladed overgrown 3D lawn carpet (32 slim pointed blades, 0.24..0.42m)
+  return buildGrassBladeClusterGeometry(32, 0.24, 0.42, 0.44, 701);
+}
+
 function buildWildGrassGeometry() {
+  // Fine mid-height swaying meadow grass clump (22 slim pointed blades, 0.32..0.52m)
+  return buildGrassBladeClusterGeometry(22, 0.32, 0.52, 0.38, 709);
+}
+
+function buildFlowerClusterCardGeometry() {
   const parts = [];
   for (let i = 0; i < 3; i++) {
-    const p = new THREE.PlaneGeometry(0.92, 0.62, 1, 2);
-    p.translate(0, 0.30, 0);
-    const pos = p.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.62;
-      pos.setZ(v, u * u * 0.16 * (i === 1 ? -1 : 1));
-    }
-    p.computeVertexNormals();
-    p.rotateX(0.14);
-    p.rotateY((i * Math.PI) / 3 + 0.18);
+    const p = new THREE.PlaneGeometry(0.95, 0.42, 1, 1);
+    p.translate(0, 0.20, 0);
+    p.rotateY((i * Math.PI) / 3 + 0.2);
     parts.push(p);
   }
   const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.14, 1.0, 0.64);
+  return transferSphericalNormals(geo, 0.14, 1.0, 0.70);
 }
 
 function buildWoodlandBushArchetype(variant) {
@@ -363,8 +439,8 @@ const CAPS = {
   broadleaf: 14,
   fernPerVariant: 30,
   shrubPerVariant: 26,
-  shortTurf: 440,
-  grass: 240,
+  shortTurf: 1100,
+  grass: 380,
   flowers: 280,
 };
 
@@ -401,10 +477,24 @@ const BROADLEAF_TINTS = [
 ];
 
 const TRUNK_TINTS = [
-  new THREE.Color('#b8b0a6'),
-  new THREE.Color('#9e958a'),
-  new THREE.Color('#c4b7a8'),
-  new THREE.Color('#a8a293'),
+  new THREE.Color('#ca8a64'), // Sunlit warm ponderosa red-bark
+  new THREE.Color('#b87854'), // Rich cedar russet
+  new THREE.Color('#d4956e'), // Golden-hour amber bark
+  new THREE.Color('#a66e4e'), // Deep warm pine bark
+];
+
+// Happy Run style golden-amber forest undergrowth & occasional vivid crimson heather patches
+const FOREST_GOLDEN_TINTS = [
+  new THREE.Color('#b88b44'),
+  new THREE.Color('#a87e3c'),
+  new THREE.Color('#c69a4e'),
+  new THREE.Color('#9c783a'),
+];
+
+const CRIMSON_HEATHER_TINTS = [
+  new THREE.Color('#b03628'),
+  new THREE.Color('#c24230'),
+  new THREE.Color('#982e22'),
 ];
 
 const UNDERSTORY_TINTS = [
@@ -461,6 +551,7 @@ export class FoliageManager {
       shrubs: [buildWoodlandBushArchetype(0), buildWoodlandBushArchetype(1)],
       shortTurf: buildShortTurfGeometry(),
       grass: buildWildGrassGeometry(),
+      flowerCard: buildFlowerClusterCardGeometry(),
     };
 
     this.pool = [];
@@ -495,9 +586,9 @@ export class FoliageManager {
       fern1: this._makeInstanced(this.geos.ferns[1], this.materials.fern, CAPS.fernPerVariant, false, true),
       shrub0: this._makeInstanced(this.geos.shrubs[0], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
       shrub1: this._makeInstanced(this.geos.shrubs[1], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
-      shortTurf: this._makeInstanced(this.geos.shortTurf, this.materials.wildGrass, CAPS.shortTurf, false, true),
-      grass: this._makeInstanced(this.geos.grass, this.materials.wildGrass, CAPS.grass, false, true),
-      flowers: this._makeInstanced(this.geos.shortTurf, this.materials.wildflowers, CAPS.flowers, false, true),
+      shortTurf: this._makeInstanced(this.geos.shortTurf, this.materials.grassBlade, CAPS.shortTurf, false, true),
+      grass: this._makeInstanced(this.geos.grass, this.materials.grassBlade, CAPS.grass, false, true),
+      flowers: this._makeInstanced(this.geos.flowerCard, this.materials.wildflowers, CAPS.flowers, false, true),
     };
   }
 
@@ -537,7 +628,7 @@ export class FoliageManager {
         } else if (w.z > 0.45) {
           vIdx = r < 0.45 ? 2 : r < 0.80 ? 0 : 1;
         } else {
-          vIdx = r < 0.44 ? 0 : r < 0.78 ? 2 : 1;
+          vIdx = r < 0.46 ? 0 : r < 0.78 ? 1 : 2;
         }
       }
       if (nSpruce[vIdx] >= CAPS.sprucePerVariant) {
@@ -547,7 +638,7 @@ export class FoliageManager {
 
       const frame = this.trailSpline.getFrameAt(s);
       if (frame.isBridge) return false;
-      if (w.z > 0.25 && u > 2.6 && u < 17.0) return false;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return false;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(
@@ -575,7 +666,7 @@ export class FoliageManager {
     const addFern = (s, u, frame, w, scaleBoost = 1.0) => {
       const fIdx = rand() < 0.55 ? 0 : 1;
       if (nFern[fIdx] >= CAPS.fernPerVariant) return;
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
@@ -591,7 +682,7 @@ export class FoliageManager {
     const addShrub = (s, u, frame, w, scaleBoost = 1.0) => {
       const sIdx = rand() < 0.52 ? 0 : 1;
       if (nShrub[sIdx] >= CAPS.shrubPerVariant) return;
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
@@ -617,7 +708,7 @@ export class FoliageManager {
       const wGorge = w.gorge || 0;
       const wMeadow = w.meadow || 0;
       const side = rand() < 0.5 ? -1 : 1;
-      if (w.y > 0.45 && side < 0 && rand() < 0.92) continue;
+      if (w.y > 0.45 && side < 0 && rand() < 0.42) continue;
 
       // In Sunlit Meadow, populate the distant horizon rim (19m..40m) with soft rounded broadleaf green trees!
       if (wMeadow > 0.45) {
@@ -658,9 +749,10 @@ export class FoliageManager {
       const density = baseDensity * (1.0 - clearing * 0.72);
       if (rand() > density) continue;
 
-      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 21.0;
+      const ridgeValleyOffset = (w.y > 0.45 && side < 0) ? 8.5 : 0.0;
+      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 21.0 + ridgeValleyOffset;
       let u = side * (minLat + Math.pow(rand(), 1.12) * 24.0);
-      if (w.z > 0.25 && u > 2.6 && u < 17.0) continue;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
       if (wGorge > 0.30) {
         if (u < 0 && u > -21.0) continue;
         if (u > 0 && u < 9.5) u = 10.0 + rand() * 18.0;
@@ -682,8 +774,8 @@ export class FoliageManager {
       if (!addTree(s, u, w, sc)) break;
       placedTrees.push({ s, u, side, sc });
 
-      // Ecological clustering around mature forest/creek trunks (skip in open Meadow & Barrens)
-      if (wMeadow < 0.35 && wBarrens < 0.35) {
+      // Ecological clustering around creek trunks only; Spruce Forest keeps natural bare pine-needle clearings under tall pines
+      if (w.z > 0.35 && wMeadow < 0.35 && wBarrens < 0.35) {
         const clusterRadius = 1.4 + rand() * 2.2;
         for (let c = 0; c < 2; c++) {
           const cAng = rand() * Math.PI * 2;
@@ -718,24 +810,42 @@ export class FoliageManager {
       if (rand() > turfChance) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
-      const maxSpread = wMeadow > 0.3 ? 28.0 : 14.5;
-      // Continuous soft coverage from path verge (1.35m) outward across the hillside
-      const u = side * (1.32 + Math.pow(rand(), wMeadow > 0.3 ? 1.15 : 1.35) * maxSpread);
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+      const maxSpread = wMeadow > 0.3 ? 13.5 : 14.5;
+      // Start at 1.58m (with cluster radius 0.44m) so zero blades poke onto the dirt path, packed densely outward!
+      const u = side * (1.58 + Math.pow(rand(), wMeadow > 0.3 ? 1.38 : 1.35) * maxSpread);
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
+
+      // Pine-Needle Clearing rule: keep immediate 1.9m radius around mature forest trunks clear of grass
+      if (w.x > 0.35) {
+        let nearTrunk = false;
+        for (let t = 0; t < placedTrees.length; t++) {
+          const ds = s - placedTrees[t].s;
+          const du = u - placedTrees[t].u;
+          if (ds * ds + du * du < 3.6) {
+            nearTrunk = true;
+            break;
+          }
+        }
+        if (nearTrunk) continue;
+        // Patch-driven undergrowth sweep (groups low golden brush into broad organic carpets)
+        const patchVal = Math.sin(s * 0.065 + u * 0.09) + Math.cos(s * 0.041 - u * 0.07);
+        if (patchVal < -0.35) continue;
+      }
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       // Taper turf height shorter right next to the dirt path for organic transition
-      const edgeTaper = smoothstep(1.25, 2.4, Math.abs(u));
-      const scW = 0.85 + rand() * 0.85;
-      const scH = (0.55 + edgeTaper * 0.55) * (0.75 + rand() * 0.55);
+      const edgeTaper = smoothstep(1.52, 2.4, Math.abs(u));
+      const meadowBoost = wMeadow > 0.25 ? 1.18 : 0.88;
+      const scW = (0.85 + rand() * 0.55) * (wMeadow > 0.25 ? 1.05 : 0.95);
+      const scH = (0.68 + edgeTaper * 0.46) * (0.78 + rand() * 0.48) * meadowBoost;
       dummy.scale.set(scW, scH, scW);
       dummy.updateMatrix();
 
       slot.shortTurf.setMatrixAt(nShortTurf, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.08) * 0.5 + 0.5);
-      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : (w.x + w.y > 0.35 ? FOREST_GOLDEN_TINTS : GRASS_TINTS);
       tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
       slot.shortTurf.setColorAt(nShortTurf, tmpColor);
       nShortTurf++;
@@ -753,13 +863,13 @@ export class FoliageManager {
 
       // No stiff grass stalks in rocky Barrens or sheer Cliffside Gorge
       if (wBarrens + wGorge > 0.35) continue;
-      const tuftChance = wMeadow * 0.55 + w.y * 0.65 + w.x * 0.52 + w.z * 0.60;
+      const tuftChance = wMeadow * 0.92 + w.y * 0.72 + w.x * 0.52 + w.z * 0.78;
       if (rand() > tuftChance) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
       // Keep mid-height grass back from the bare dirt edge (2.0m+) so short turf bridges the gap naturally
       const u = side * (2.05 + Math.pow(rand(), 1.25) * (wMeadow > 0.3 ? 18.0 : 10.5));
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
@@ -770,15 +880,29 @@ export class FoliageManager {
 
       slot.grass.setMatrixAt(nGrass, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.09) * 0.5 + 0.5);
-      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : (w.x + w.y > 0.35 ? FOREST_GOLDEN_TINTS : GRASS_TINTS);
       tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
       slot.grass.setColorAt(nGrass, tmpColor);
       nGrass++;
 
       if (wMeadow < 0.35 && rand() < (w.x * 0.14 + w.z * 0.18)) {
         addFern(s, u, frame, w, 0.90);
-      } else if (wMeadow < 0.35 && rand() < (w.x * 0.12 + w.y * 0.16)) {
-        addShrub(s, u, frame, w, 0.90);
+      } else if (wMeadow < 0.35 && rand() < (w.x * 0.14 + w.y * 0.18)) {
+        // Broad organic golden-brush & occasional crimson heather shrub patches
+        const crimsonMask = Math.sin(s * 0.052 - u * 0.08 + 1.2);
+        const sIdx = rand() < 0.52 ? 0 : 1;
+        if (nShrub[sIdx] < CAPS.shrubPerVariant && !(w.z > 0.25 && u > 5.2 && u < 13.8)) {
+          const sy = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
+          dummy.position.set(frame.position.x + frame.right.x * u, sy - 0.06, frame.position.z + frame.right.z * u);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          dummy.scale.setScalar((0.68 + rand() * 0.65) * 0.88);
+          dummy.updateMatrix();
+          const idx = nShrub[sIdx]++;
+          shrubs[sIdx].setMatrixAt(idx, dummy.matrix);
+          const sPal = crimsonMask > 0.72 ? CRIMSON_HEATHER_TINTS : FOREST_GOLDEN_TINTS;
+          tmpColor.copy(sPal[Math.floor(rand() * sPal.length)]).multiplyScalar(0.88 + rand() * 0.22);
+          shrubs[sIdx].setColorAt(idx, tmpColor);
+        }
       }
     }
 
@@ -804,7 +928,7 @@ export class FoliageManager {
           const dist = Math.sqrt(rand());
           const fs = THREE.MathUtils.clamp(patchS + Math.cos(ang) * dist * patchRadS, startS, endS);
           const fu = patchU + Math.sin(ang) * dist * patchRadU;
-          if (Math.abs(fu) < 1.55) continue;
+          if (Math.abs(fu) < 1.75) continue;
 
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge) continue;
@@ -832,7 +956,7 @@ export class FoliageManager {
         for (let b = 0; b < 14 && nFlowers < CAPS.flowers; b++) {
           const fs = THREE.MathUtils.clamp(patchS + (rand() - 0.5) * 3.2, startS, endS);
           const fu = patchU + (rand() - 0.5) * 2.8;
-          if (Math.abs(fu) < 1.55) continue;
+          if (Math.abs(fu) < 1.75) continue;
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge || (f.biomeWeights.z > 0.25 && fu > 2.8 && fu < 16.5)) continue;
           const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);

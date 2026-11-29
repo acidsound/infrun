@@ -20,7 +20,7 @@ export class TerrainChunkManager {
 
     this.latSegs = 36;
     this.longSegs = 20;
-    this.halfWidth = 44;
+    this.halfWidth = 62;
 
     this.pool = [];
     this.activeChunks = new Map();
@@ -136,9 +136,9 @@ export class TerrainChunkManager {
       const isGorgeWater = wGorge > wCreek && wGorge > 0.22;
       if (wCreek > 0.12 || isGorgeWater) hasWater = true;
 
-      let wLeftU = 3.0;
-      let wRightU = 16.5;
-      let wY = frame.position.y - 0.88;
+      let wLeftU = 3.6;
+      let wRightU = 15.8;
+      let wY = frame.position.y - 0.48;
 
       if (isGorgeWater) {
         // Deep canyon river gleaming at the bottom of the narrow Cliffside Gorge
@@ -160,8 +160,10 @@ export class TerrainChunkManager {
         const absU = Math.abs(u);
         const yOff = this.trailSpline.getTerrainHeightOffset(s, u, w);
 
+        // Drop outermost ribbon edge columns downward as a clean terrain skirt so valley edges never float in mid-air
+        const skirtDrop = (c === 0 || c === cols - 1) ? -22.0 : (c === 1 || c === cols - 2) ? -6.5 : 0.0;
         const vx = frame.position.x + frame.right.x * u;
-        const vy = frame.position.y + yOff;
+        const vy = frame.position.y + yOff + skirtDrop;
         const vz = frame.position.z + frame.right.z * u;
 
         const idx = r * cols + c;
@@ -173,14 +175,14 @@ export class TerrainChunkManager {
         let gMask = 1;
         let bMask = 0;
 
-        if (!frame.isBridge && absU <= 1.42) {
-          const edge = THREE.MathUtils.clamp((absU - 1.02) / 0.4, 0, 1);
+        if (!frame.isBridge && absU <= 1.12) {
+          const edge = THREE.MathUtils.clamp((absU - 0.76) / 0.36, 0, 1);
           rMask = 1 - edge;
           gMask = edge;
         }
 
-        if (!frame.isBridge && absU >= 1.05 && absU <= 1.55) {
-          bMask = 0.38 * Math.sin(((absU - 1.05) / 0.5) * Math.PI);
+        if (!frame.isBridge && absU >= 0.85 && absU <= 1.28) {
+          bMask = 0.28 * Math.sin(((absU - 0.85) / 0.43) * Math.PI);
         }
 
         // Moss Creek banks
