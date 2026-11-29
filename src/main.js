@@ -23,9 +23,7 @@ const canvas = document.getElementById('app');
 const hudEl = document.getElementById('hud');
 const openingOverlay = document.getElementById('opening-overlay');
 const btnStartPrimary = document.getElementById('btn-start-primary');
-const btnStartSecondary = document.getElementById('btn-start-secondary');
 const labelStartPrimary = document.getElementById('label-start-primary');
-const labelStartSecondary = document.getElementById('label-start-secondary');
 const toastEl = document.getElementById('toast');
 const btnVR = document.getElementById('btn-vr');
 const btnShare = document.getElementById('btn-share');
@@ -150,7 +148,7 @@ const shareCard = new ShareCardGenerator();
 const START_S = 36;
 trailSpline.ensureGeneratedAhead(START_S);
 locomotion.warpToSplineS(START_S);
-pacerAI.resetIntroAt(START_S);
+pacerAI.resetWaitingAheadAt(START_S);
 terrainManager.update(START_S);
 // Pre-position pacer & camera before first render so frame 0 has zero jump or void glitch
 pacerAI.update(0.001, START_S, 0);
@@ -165,13 +163,7 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 1900);
 }
 
-// Cinematic Opening Flow
-const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-if (isCoarsePointer) {
-  labelStartPrimary.textContent = 'Motion Run';
-  labelStartSecondary.textContent = 'Auto Run';
-}
-
+// Cinematic Opening Flow (Single Free-Explore Start; press R or HUD button for Auto/Motion)
 let openingDismissed = false;
 function dismissOpening() {
   if (openingDismissed) return;
@@ -181,40 +173,16 @@ function dismissOpening() {
   hudEl.classList.remove('opening-hidden');
 }
 
-async function startFromOpening(mode) {
+function startFromOpening() {
   soundscape.unlock();
   dismissOpening();
-  // Re-trigger dramatic pacer intro pass if still near the starting line
-  if (locomotion.s < START_S + 2.0) {
-    pacerAI.resetIntroAt(locomotion.s);
-  }
-  if (mode === 'auto') {
-    locomotion.disableMobileMotion();
-    locomotion.autoFollow = true;
-    updateMotionUI();
-  } else if (mode === 'motion') {
-    tryLockPortrait();
-    const ok = await locomotion.enableMobileMotion();
-    locomotion.autoFollow = false;
-    updateMotionUI();
-    if (!ok) {
-      showToast('Motion permission denied');
-    } else if (!soundscape.isEnabled() && !userMutedAudio) {
-      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
-    }
-  } else if (mode === 'free') {
-    if (!soundscape.isEnabled() && !userMutedAudio) {
-      soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
-    }
+  if (!soundscape.isEnabled() && !userMutedAudio) {
+    soundscape.setEnabled(true, 1.1).then(updateAudioButtonUI).catch(() => {});
   }
 }
 
 btnStartPrimary.addEventListener('click', () => {
-  startFromOpening(isCoarsePointer ? 'motion' : 'auto');
-});
-
-btnStartSecondary.addEventListener('click', () => {
-  startFromOpening(isCoarsePointer ? 'auto' : 'free');
+  startFromOpening();
 });
 
 // Prevent touch on opening overlay buttons from dragging canvas
@@ -437,8 +405,8 @@ window.addEventListener('keydown', (e) => {
 const debugState = {
   s: 0,
   speed: 0,
-  pacerState: 'INTRO_PASS',
-  pacerLead: -2.2,
+  pacerState: 'BECKON',
+  pacerLead: 13.5,
   pacerLoaded: false,
   pacerBounds: pacerCharacter.bounds,
   zoneName: 'Spruce Forest',
