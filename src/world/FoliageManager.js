@@ -296,48 +296,122 @@ function buildFernArchetype(variant) {
  * Creates continuous, soft ground-hugging grass cover so foliage blends seamlessly
  * into the terrain instead of looking like stiff stalks poked into bare dirt.
  */
-function buildShortTurfGeometry() {
-  const parts = [];
-  const count = 6;
-  for (let i = 0; i < count; i++) {
-    const ang = (i / count) * Math.PI * 2 + 0.18;
-    const p = new THREE.PlaneGeometry(1.68, 0.54, 1, 2);
-    p.translate(0, 0.26, 0);
-    const pos = p.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.54;
-      pos.setZ(v, u * u * 0.18);
+/**
+ * Builds clean 3D tapered, pointed grass blade clusters (zero foxtails, zero alpha cards).
+ * Each blade tapers smoothly from a grounded root to a fine pointed tip with vertex color shading.
+ */
+function buildGrassBladeClusterGeometry(bladeCount, minH, maxH, spreadR, seed) {
+  const rand = createPRNG(seed);
+  const segs = 3; // 3 height segments: 2 quads + 1 pointed tip triangle = 5 tris/blade
+  const vertsPerBlade = segs * 2 + 1;
+  const totalVerts = bladeCount * vertsPerBlade;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices = [];
+
+  const rootCol = new THREE.Color('#4a5e32');
+  const tipCol = new THREE.Color('#d6e2a8');
+  const tmpCol = new THREE.Color();
+
+  for (let b = 0; b < bladeCount; b++) {
+    const baseIdx = b * vertsPerBlade;
+    const ox = (rand() - 0.5) * 2.0 * spreadR;
+    const oz = (rand() - 0.5) * 2.0 * spreadR;
+    const yaw = rand() * Math.PI * 2;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+
+    const h = minH + rand() * (maxH - minH);
+    const baseW = 0.036 + rand() * 0.028;
+    const bend = (0.10 + rand() * 0.18) * h;
+
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      const hw = baseW * 0.5 * (1.0 - t * 0.78);
+      const y = h * t;
+      const forward = bend * t * t;
+
+      tmpCol.copy(rootCol).lerp(tipCol, Math.pow(t, 0.85));
+
+      for (let side = 0; side < 2; side++) {
+        const lx = (side === 0 ? -hw : hw);
+        const lz = forward;
+        const wx = ox + lx * cosY - lz * sinY;
+        const wz = oz + lx * sinY + lz * cosY;
+
+        const vi = baseIdx + s * 2 + side;
+        positions[vi * 3 + 0] = wx;
+        positions[vi * 3 + 1] = y;
+        positions[vi * 3 + 2] = wz;
+        normals[vi * 3 + 0] = 0;
+        normals[vi * 3 + 1] = 0.92;
+        normals[vi * 3 + 2] = 0.38;
+        uvs[vi * 2 + 0] = side;
+        uvs[vi * 2 + 1] = t;
+        colors[vi * 3 + 0] = tmpCol.r;
+        colors[vi * 3 + 1] = tmpCol.g;
+        colors[vi * 3 + 2] = tmpCol.b;
+      }
     }
-    p.computeVertexNormals();
-    p.rotateX(0.20 + (i % 2) * 0.12);
-    p.rotateY(ang);
-    p.translate(Math.cos(ang) * 0.24, 0, Math.sin(ang) * 0.24);
-    parts.push(p);
+
+    // Fine pointed tip vertex (t = 1.0)
+    const tipVi = baseIdx + segs * 2;
+    const tipLz = bend;
+    positions[tipVi * 3 + 0] = ox - tipLz * sinY;
+    positions[tipVi * 3 + 1] = h;
+    positions[tipVi * 3 + 2] = oz + tipLz * cosY;
+    normals[tipVi * 3 + 0] = 0;
+    normals[tipVi * 3 + 1] = 0.96;
+    normals[tipVi * 3 + 2] = 0.28;
+    uvs[tipVi * 2 + 0] = 0.5;
+    uvs[tipVi * 2 + 1] = 1.0;
+    colors[tipVi * 3 + 0] = tipCol.r;
+    colors[tipVi * 3 + 1] = tipCol.g;
+    colors[tipVi * 3 + 2] = tipCol.b;
+
+    for (let s = 0; s < segs - 1; s++) {
+      const a = baseIdx + s * 2;
+      const b0 = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b0, c, b0, d, c);
+    }
+    const lastL = baseIdx + (segs - 1) * 2;
+    indices.push(lastL, lastL + 1, tipVi);
   }
-  const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.14, 1.1, 0.74);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
 }
 
-/**
- * Soft mid-height swaying field grass (0.58m, natural organic arch).
- */
+function buildShortTurfGeometry() {
+  // Dense slightly overgrown 3D lawn grass tuft (20 pointed blades, 0.26..0.44m)
+  return buildGrassBladeClusterGeometry(20, 0.26, 0.44, 0.62, 701);
+}
+
 function buildWildGrassGeometry() {
+  // Slightly taller 3D meadow grass clump (14 pointed blades, 0.36..0.58m)
+  return buildGrassBladeClusterGeometry(14, 0.36, 0.58, 0.48, 709);
+}
+
+function buildFlowerClusterCardGeometry() {
   const parts = [];
   for (let i = 0; i < 3; i++) {
-    const p = new THREE.PlaneGeometry(0.92, 0.62, 1, 2);
-    p.translate(0, 0.30, 0);
-    const pos = p.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.62;
-      pos.setZ(v, u * u * 0.16 * (i === 1 ? -1 : 1));
-    }
-    p.computeVertexNormals();
-    p.rotateX(0.14);
-    p.rotateY((i * Math.PI) / 3 + 0.18);
+    const p = new THREE.PlaneGeometry(0.95, 0.42, 1, 1);
+    p.translate(0, 0.20, 0);
+    p.rotateY((i * Math.PI) / 3 + 0.2);
     parts.push(p);
   }
   const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.14, 1.0, 0.64);
+  return transferSphericalNormals(geo, 0.14, 1.0, 0.70);
 }
 
 function buildWoodlandBushArchetype(variant) {
@@ -477,6 +551,7 @@ export class FoliageManager {
       shrubs: [buildWoodlandBushArchetype(0), buildWoodlandBushArchetype(1)],
       shortTurf: buildShortTurfGeometry(),
       grass: buildWildGrassGeometry(),
+      flowerCard: buildFlowerClusterCardGeometry(),
     };
 
     this.pool = [];
@@ -511,9 +586,9 @@ export class FoliageManager {
       fern1: this._makeInstanced(this.geos.ferns[1], this.materials.fern, CAPS.fernPerVariant, false, true),
       shrub0: this._makeInstanced(this.geos.shrubs[0], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
       shrub1: this._makeInstanced(this.geos.shrubs[1], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
-      shortTurf: this._makeInstanced(this.geos.shortTurf, this.materials.wildGrass, CAPS.shortTurf, false, true),
-      grass: this._makeInstanced(this.geos.grass, this.materials.wildGrass, CAPS.grass, false, true),
-      flowers: this._makeInstanced(this.geos.shortTurf, this.materials.wildflowers, CAPS.flowers, false, true),
+      shortTurf: this._makeInstanced(this.geos.shortTurf, this.materials.grassBlade, CAPS.shortTurf, false, true),
+      grass: this._makeInstanced(this.geos.grass, this.materials.grassBlade, CAPS.grass, false, true),
+      flowers: this._makeInstanced(this.geos.flowerCard, this.materials.wildflowers, CAPS.flowers, false, true),
     };
   }
 

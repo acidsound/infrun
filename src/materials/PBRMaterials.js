@@ -258,6 +258,18 @@ export function createPBRMaterials(envMap) {
   });
   injectFoliageBacklightAndWind(wildGrass, { windAmp: 0.13, sssStrength: 1.40, tipPivot: true });
 
+  // Pure 3D tapered grass-blade material (no alpha cards, no foxtail plumes, zero alpha overdraw)
+  const grassBlade = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#ffffff'),
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    roughness: 0.88,
+    metalness: 0.0,
+    envMap,
+    envMapIntensity: 0.36,
+  });
+  injectFoliageBacklightAndWind(grassBlade, { windAmp: 0.15, sssStrength: 1.15, tipPivot: true });
+
   const wildflowers = new THREE.MeshStandardMaterial({
     map: tex.wildflowerCluster.map,
     alphaMap: tex.wildflowerCluster.alphaMap,
@@ -349,6 +361,7 @@ export function createPBRMaterials(envMap) {
     woodlandBush,
     fern,
     wildGrass,
+    grassBlade,
     wildflowers,
     rock,
     woodBridge,
