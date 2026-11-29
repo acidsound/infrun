@@ -127,8 +127,13 @@ export class PhysicalSunsetSky {
             sky = mix(sky, mistCol * 0.55, smoothstep(0.0, -0.14, y));
           }
 
-          // In WebXR (no desktop post skyExpMask), attenuate sky by 0.86 to match desktop alpine blue & clouds
-          sky *= mix(1.0, 0.86, uIsXR);
+          // In WebXR, custom ShaderMaterial bypasses TiltShiftPostProcess ACES + sRGB gamma encoding;
+          // apply the exact same ACES (0.88 sky exposure) + gamma 2.2 so WebXR sky matches desktop's bright blue!
+          if (uIsXR > 0.5) {
+            vec3 x = sky * 0.90;
+            sky = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+            sky = pow(sky, vec3(1.0 / 2.2));
+          }
           gl_FragColor = vec4(sky, 1.0);
         }
       `,

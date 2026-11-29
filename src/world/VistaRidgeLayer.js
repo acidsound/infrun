@@ -101,6 +101,7 @@ function createVistaMaterial({ baseColor, hazeAmount, rimStrength }) {
       uSunDir: sharedUniforms.uSunDir,
       uSunColor: sharedUniforms.uSunColor,
       uHazeColor: sharedUniforms.uHazeColor,
+      uIsXR: sharedUniforms.uIsXR,
       uBaseColor: { value: new THREE.Color(baseColor) },
       uHazeAmount: { value: hazeAmount },
       uRimStrength: { value: rimStrength },
@@ -121,6 +122,7 @@ function createVistaMaterial({ baseColor, hazeAmount, rimStrength }) {
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uHazeColor;
+      uniform float uIsXR;
       uniform vec3 uBaseColor;
       uniform float uHazeAmount;
       uniform float uRimStrength;
@@ -172,6 +174,11 @@ function createVistaMaterial({ baseColor, hazeAmount, rimStrength }) {
         vec3 mistCol = mix(uHazeColor * 0.85, vec3(0.74, 0.56, 0.40), 0.35);
         col = mix(col, mistCol, aerial);
 
+        if (uIsXR > 0.5) {
+          vec3 x = col * 1.04;
+          col = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+          col = pow(col, vec3(1.0 / 2.2));
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `,
