@@ -149,16 +149,13 @@ export class TrailSpline {
         }
       }
 
-      // Variable pacing: give Sunlit Meadow a generous 240-300m stretch to enjoy the open vista
+      // Generous 2x-3x randomized zone lengths (~440m..720m; Sunlit Meadow ~520m..780m) for deep scenic immersion
       const lenRand = hash1Int(segIdx * 53 + 19);
-      const length =
-        biome === 5
-          ? Math.round(240 + lenRand * 60)
-          : segIdx < OPENING_BIOME_SEQUENCE.length
-            ? Math.round(210 + lenRand * 30)
-            : Math.round(180 + lenRand * 95);
+      const mult = 2.0 + lenRand; // 2.0x .. 3.0x multiplier
+      const baseLen = biome === 5 ? 255 : 225;
+      const length = Math.round(baseLen * mult);
       const endS = startS + length;
-      const blendLen = Math.min(52, Math.round(length * 0.24));
+      const blendLen = Math.min(96, Math.round(length * 0.16));
 
       const seg = {
         index: segIdx,
@@ -218,10 +215,10 @@ export class TrailSpline {
    * Used by Zone Hotkeys (1-5) and debug warpToZone.
    */
   getSegmentStartS(biomeIndex) {
-    this._ensureBiomeSegmentsAhead(1600);
+    this._ensureBiomeSegmentsAhead(5200);
     const seg = this.biomeSegments.find((item) => item.biome === biomeIndex);
     if (!seg) return 36;
-    return seg.startS + 34;
+    return seg.startS + 48;
   }
 
   ensureGeneratedAhead(playerS) {
