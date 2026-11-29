@@ -325,7 +325,7 @@ function buildGrassBladeClusterGeometry(bladeCount, minH, maxH, spreadR, seed) {
     const sinY = Math.sin(yaw);
 
     const h = minH + rand() * (maxH - minH);
-    const baseW = 0.036 + rand() * 0.028;
+    const baseW = 0.015 + rand() * 0.012;
     const bend = (0.10 + rand() * 0.18) * h;
 
     for (let s = 0; s < segs; s++) {
@@ -393,13 +393,13 @@ function buildGrassBladeClusterGeometry(bladeCount, minH, maxH, spreadR, seed) {
 }
 
 function buildShortTurfGeometry() {
-  // Dense slightly overgrown 3D lawn grass tuft (20 pointed blades, 0.26..0.44m)
-  return buildGrassBladeClusterGeometry(20, 0.26, 0.44, 0.62, 701);
+  // Ultra-dense fine-bladed overgrown 3D lawn carpet (32 slim pointed blades, 0.24..0.42m)
+  return buildGrassBladeClusterGeometry(32, 0.24, 0.42, 0.44, 701);
 }
 
 function buildWildGrassGeometry() {
-  // Slightly taller 3D meadow grass clump (14 pointed blades, 0.36..0.58m)
-  return buildGrassBladeClusterGeometry(14, 0.36, 0.58, 0.48, 709);
+  // Fine mid-height swaying meadow grass clump (22 slim pointed blades, 0.32..0.52m)
+  return buildGrassBladeClusterGeometry(22, 0.32, 0.52, 0.38, 709);
 }
 
 function buildFlowerClusterCardGeometry() {
@@ -439,8 +439,8 @@ const CAPS = {
   broadleaf: 14,
   fernPerVariant: 30,
   shrubPerVariant: 26,
-  shortTurf: 720,
-  grass: 320,
+  shortTurf: 1100,
+  grass: 380,
   flowers: 280,
 };
 
@@ -810,9 +810,9 @@ export class FoliageManager {
       if (rand() > turfChance) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
-      const maxSpread = wMeadow > 0.3 ? 18.5 : 15.5;
-      // Dense overlapping meadow grass sea from path verge (1.18m) outward
-      const u = side * (1.18 + Math.pow(rand(), wMeadow > 0.3 ? 1.28 : 1.35) * maxSpread);
+      const maxSpread = wMeadow > 0.3 ? 13.5 : 14.5;
+      // Start at 1.58m (with cluster radius 0.44m) so zero blades poke onto the dirt path, packed densely outward!
+      const u = side * (1.58 + Math.pow(rand(), wMeadow > 0.3 ? 1.38 : 1.35) * maxSpread);
       if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
 
       // Pine-Needle Clearing rule: keep immediate 1.9m radius around mature forest trunks clear of grass
@@ -836,10 +836,10 @@ export class FoliageManager {
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       // Taper turf height shorter right next to the dirt path for organic transition
-      const edgeTaper = smoothstep(1.15, 2.2, Math.abs(u));
-      const meadowBoost = wMeadow > 0.25 ? 1.25 : 0.88;
-      const scW = (0.95 + rand() * 0.90) * (wMeadow > 0.25 ? 1.15 : 1.0);
-      const scH = (0.62 + edgeTaper * 0.52) * (0.78 + rand() * 0.55) * meadowBoost;
+      const edgeTaper = smoothstep(1.52, 2.4, Math.abs(u));
+      const meadowBoost = wMeadow > 0.25 ? 1.18 : 0.88;
+      const scW = (0.85 + rand() * 0.55) * (wMeadow > 0.25 ? 1.05 : 0.95);
+      const scH = (0.68 + edgeTaper * 0.46) * (0.78 + rand() * 0.48) * meadowBoost;
       dummy.scale.set(scW, scH, scW);
       dummy.updateMatrix();
 
@@ -928,7 +928,7 @@ export class FoliageManager {
           const dist = Math.sqrt(rand());
           const fs = THREE.MathUtils.clamp(patchS + Math.cos(ang) * dist * patchRadS, startS, endS);
           const fu = patchU + Math.sin(ang) * dist * patchRadU;
-          if (Math.abs(fu) < 1.55) continue;
+          if (Math.abs(fu) < 1.75) continue;
 
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge) continue;
@@ -956,7 +956,7 @@ export class FoliageManager {
         for (let b = 0; b < 14 && nFlowers < CAPS.flowers; b++) {
           const fs = THREE.MathUtils.clamp(patchS + (rand() - 0.5) * 3.2, startS, endS);
           const fu = patchU + (rand() - 0.5) * 2.8;
-          if (Math.abs(fu) < 1.55) continue;
+          if (Math.abs(fu) < 1.75) continue;
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge || (f.biomeWeights.z > 0.25 && fu > 2.8 && fu < 16.5)) continue;
           const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);

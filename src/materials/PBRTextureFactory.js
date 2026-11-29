@@ -88,32 +88,66 @@ function buildDirtTrailTextures(size = 512) {
     ctx.fill();
   }
 
-  // Fine compacted dirt grain & small scattered pebbles (no oversized noisy gravel)
-  for (let i = 0; i < 1600; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 0.8 + rand() * 2.1;
-    const tone = 48 + Math.floor(rand() * 54);
-    ctx.fillStyle = `rgb(${tone + 18}, ${tone + 6}, ${Math.max(18, tone - 8)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    const hx = Math.floor(x) % size;
-    const hy = Math.floor(y) % size;
-    height[hy * size + hx] += 0.25 + rand() * 0.28;
+  // Base undulating soil clods + longitudinal cart/wheel ruts baked directly into heightfield
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      // Subtle twin rut grooves + uneven packed dirt undulations
+      const rut = Math.sin(u * 2.0 + Math.sin(v) * 0.35) * 0.14;
+      const clod = Math.sin(u * 7.0 + v * 5.0) * 0.06 + Math.cos(u * 13.0 - v * 11.0) * 0.04;
+      height[y * size + x] = 0.45 + rut + clod;
+    }
   }
 
-  // Natural fallen pine needles
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 900; i++) {
+  // Paint darker compacted roughness in rut troughs vs rougher loose dirt on ridges
+  rCtx.fillStyle = '#e8e8e8';
+  rCtx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 60; i++) {
+    const rx = rand() * size;
+    const rw = 8 + rand() * 24;
+    rCtx.fillStyle = rand() > 0.5 ? 'rgba(180,180,180,0.35)' : 'rgba(250,250,250,0.35)';
+    rCtx.fillRect(rx, 0, rw, size);
+  }
+
+  // Embossed 3D gravel pebbles & soil lumps (multi-pixel smooth height domes for crisp normal relief)
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.6 + Math.pow(rand(), 1.5) * 5.4;
+    const tone = 56 + Math.floor(rand() * 64);
+    ctx.fillStyle = `rgb(${tone + 18}, ${tone + 8}, ${Math.max(20, tone - 6)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * (0.65 + rand() * 0.35), rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stamp smooth hemispherical height dome into heightfield so Sobel normal map catches sunlight on every pebble!
+    const ir = Math.ceil(r);
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    const bumpH = 0.24 + rand() * 0.34;
+    for (let dy = -ir; dy <= ir; dy++) {
+      const py = (cy + dy + size) % size;
+      for (let dx = -ir; dx <= ir; dx++) {
+        const d2 = (dx * dx + dy * dy) / (r * r);
+        if (d2 < 1.0) {
+          const px = (cx + dx + size) % size;
+          height[py * size + px] = Math.min(1.0, height[py * size + px] + (1.0 - d2) * bumpH);
+        }
+      }
+    }
+  }
+
+  // Fine compacted grit & fallen pine needles
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 750; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const ang = rand() * Math.PI * 2;
-    const len = 8 + rand() * 14;
+    const len = 7 + rand() * 13;
     ctx.strokeStyle = rand() > 0.4
-      ? `rgba(116, 84, 52, ${0.46 + rand() * 0.28})`
-      : `rgba(54, 38, 24, ${0.52 + rand() * 0.28})`;
+      ? `rgba(116, 84, 52, ${0.42 + rand() * 0.26})`
+      : `rgba(54, 38, 24, ${0.48 + rand() * 0.26})`;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
@@ -123,12 +157,12 @@ function buildDirtTrailTextures(size = 512) {
   const img = ctx.getImageData(0, 0, size, size).data;
   for (let i = 0; i < size * size; i++) {
     const lum = (img[i * 4] * 0.4 + img[i * 4 + 1] * 0.4 + img[i * 4 + 2] * 0.2) / 255;
-    height[i] = Math.min(1, height[i] * 0.25 + lum * 0.75);
+    height[i] = Math.min(1, height[i] * 0.72 + lum * 0.28);
   }
 
   return {
     map: finalizeTexture(canvas, true),
-    normalMap: heightToNormalTexture(height, size, 2.2),
+    normalMap: heightToNormalTexture(height, size, 4.2),
     roughnessMap: finalizeTexture(rCanvas, false),
   };
 }

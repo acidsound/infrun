@@ -74,7 +74,7 @@ export function createPBRMaterials(envMap) {
   const terrain = new THREE.MeshStandardMaterial({
     map: tex.dirtTrail.map,
     normalMap: tex.dirtTrail.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(2.15, 2.15),
     roughnessMap: tex.dirtTrail.roughnessMap,
     roughness: 0.95,
     metalness: 0.0,
@@ -196,9 +196,31 @@ export function createPBRMaterials(envMap) {
           diffuseColor.rgb *= (1.0 - clamp(vColor.b * creaseWeight, 0.0, 0.42));
         #endif
         `
+      ).replace(
+        '#include <normal_fragment_maps>',
+        `
+        #include <normal_fragment_maps>
+        #ifdef USE_COLOR
+          // Tactile 3D wheel/runner rut & gravel normal relief along the dirt path
+          float pathReliefMask = clamp(1.0 - vColor.g, 0.0, 1.0);
+          if (pathReliefMask > 0.02) {
+            float rutWander = sin(vMapUv.y * 0.42) * 0.045;
+            float rU = vMapUv.x + rutWander;
+            // Derivative of twin sunken ruts creates realistic concave side-wall lighting in golden-hour sun
+            float rutSlopeL = -(rU + 0.20) * exp(-pow((rU + 0.20) * 7.5, 2.0));
+            float rutSlopeR = -(rU - 0.20) * exp(-pow((rU - 0.20) * 7.5, 2.0));
+            float rutGradX = (rutSlopeL + rutSlopeR) * 1.35;
+            // World-space bumpy pebble/clod micro-slope
+            float gA = macroNoise(vMacroWorldPos.xz * 4.8);
+            float gX = macroNoise(vMacroWorldPos.xz * 4.8 + vec2(0.08, 0.0)) - gA;
+            float gZ = macroNoise(vMacroWorldPos.xz * 4.8 + vec2(0.0, 0.08)) - gA;
+            normal = normalize(normal + vec3(rutGradX + gX * 2.4, 0.0, gZ * 2.4) * pathReliefMask * 0.42);
+          }
+        #endif
+        `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_cliff_strata_v9';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_rut_normal_v10';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,
