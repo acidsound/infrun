@@ -91,7 +91,6 @@ export function createPBRMaterials(envMap) {
       `
       varying vec3 vMacroWorldPos;
       varying vec3 vMacroWorldNormal;
-      varying vec3 vMacroWorldNormal;
       ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -107,6 +106,7 @@ export function createPBRMaterials(envMap) {
       uniform sampler2D uMossMap;
       uniform float uMeadowWeight;
       varying vec3 vMacroWorldPos;
+      varying vec3 vMacroWorldNormal;
 
       float macroHash(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
