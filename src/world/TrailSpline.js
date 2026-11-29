@@ -234,13 +234,20 @@ export class TrailSpline {
       const nextS = prev.s + this.segmentLength;
 
       const rawTurn =
-        Math.sin(nextS * 0.017) * 0.48 +
-        Math.sin(nextS * 0.041 + 1.3) * 0.34 +
-        Math.cos(nextS * 0.089 + 0.5) * 0.18;
+        Math.sin(nextS * 0.019) * 0.50 +
+        Math.sin(nextS * 0.044 + 1.3) * 0.36 +
+        Math.cos(nextS * 0.088 + 0.5) * 0.22;
 
-      const maxHeading = THREE.MathUtils.degToRad(56);
-      const restore = -prev.heading * 0.14;
-      const dHeading = THREE.MathUtils.clamp(rawTurn * 0.18 + restore, -0.22, 0.22);
+      const spForTurn = this.getSetPieceAt(nextS);
+      const isBridgeSeg = spForTurn && (spForTurn.type === 'creek_bridge' || spForTurn.type === 'gorge_bridge');
+
+      // Sweeping left/right S-curves up to +/-76 deg (still strictly forward -Z so terrain never self-intersects)
+      const maxHeading = THREE.MathUtils.degToRad(76);
+      const restore = -prev.heading * 0.085;
+      let dHeading = THREE.MathUtils.clamp(rawTurn * 0.30 + restore, -0.34, 0.34);
+      if (isBridgeSeg) {
+        dHeading *= 0.30; // Keep timber bridges smoothly aligned
+      }
       const heading = THREE.MathUtils.clamp(prev.heading + dHeading, -maxHeading, maxHeading);
 
       const rawSlope =
