@@ -298,24 +298,24 @@ function buildFernArchetype(variant) {
  */
 function buildShortTurfGeometry() {
   const parts = [];
-  const count = 5;
+  const count = 6;
   for (let i = 0; i < count; i++) {
-    const ang = (i / count) * Math.PI * 2 + 0.2;
-    const p = new THREE.PlaneGeometry(1.38, 0.38, 1, 2);
-    p.translate(0, 0.18, 0);
+    const ang = (i / count) * Math.PI * 2 + 0.18;
+    const p = new THREE.PlaneGeometry(1.68, 0.54, 1, 2);
+    p.translate(0, 0.26, 0);
     const pos = p.attributes.position;
     for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.38;
-      pos.setZ(v, u * u * 0.14);
+      const u = pos.getY(v) / 0.54;
+      pos.setZ(v, u * u * 0.18);
     }
     p.computeVertexNormals();
-    p.rotateX(0.24 + (i % 2) * 0.12);
+    p.rotateX(0.20 + (i % 2) * 0.12);
     p.rotateY(ang);
-    p.translate(Math.cos(ang) * 0.22, 0, Math.sin(ang) * 0.22);
+    p.translate(Math.cos(ang) * 0.24, 0, Math.sin(ang) * 0.24);
     parts.push(p);
   }
   const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.08, 1.2, 0.72);
+  return transferSphericalNormals(geo, 0.14, 1.1, 0.74);
 }
 
 /**
@@ -365,8 +365,8 @@ const CAPS = {
   broadleaf: 14,
   fernPerVariant: 30,
   shrubPerVariant: 26,
-  shortTurf: 440,
-  grass: 240,
+  shortTurf: 720,
+  grass: 320,
   flowers: 280,
 };
 
@@ -563,7 +563,7 @@ export class FoliageManager {
 
       const frame = this.trailSpline.getFrameAt(s);
       if (frame.isBridge) return false;
-      if (w.z > 0.25 && u > 2.6 && u < 17.0) return false;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return false;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(
@@ -591,7 +591,7 @@ export class FoliageManager {
     const addFern = (s, u, frame, w, scaleBoost = 1.0) => {
       const fIdx = rand() < 0.55 ? 0 : 1;
       if (nFern[fIdx] >= CAPS.fernPerVariant) return;
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
@@ -607,7 +607,7 @@ export class FoliageManager {
     const addShrub = (s, u, frame, w, scaleBoost = 1.0) => {
       const sIdx = rand() < 0.52 ? 0 : 1;
       if (nShrub[sIdx] >= CAPS.shrubPerVariant) return;
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
@@ -633,7 +633,7 @@ export class FoliageManager {
       const wGorge = w.gorge || 0;
       const wMeadow = w.meadow || 0;
       const side = rand() < 0.5 ? -1 : 1;
-      if (w.y > 0.45 && side < 0 && rand() < 0.92) continue;
+      if (w.y > 0.45 && side < 0 && rand() < 0.42) continue;
 
       // In Sunlit Meadow, populate the distant horizon rim (19m..40m) with soft rounded broadleaf green trees!
       if (wMeadow > 0.45) {
@@ -674,9 +674,10 @@ export class FoliageManager {
       const density = baseDensity * (1.0 - clearing * 0.72);
       if (rand() > density) continue;
 
-      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 21.0;
+      const ridgeValleyOffset = (w.y > 0.45 && side < 0) ? 8.5 : 0.0;
+      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 21.0 + ridgeValleyOffset;
       let u = side * (minLat + Math.pow(rand(), 1.12) * 24.0);
-      if (w.z > 0.25 && u > 2.6 && u < 17.0) continue;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
       if (wGorge > 0.30) {
         if (u < 0 && u > -21.0) continue;
         if (u > 0 && u < 9.5) u = 10.0 + rand() * 18.0;
@@ -734,10 +735,10 @@ export class FoliageManager {
       if (rand() > turfChance) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
-      const maxSpread = wMeadow > 0.3 ? 28.0 : 14.5;
-      // Continuous soft coverage from path verge (1.35m) outward across the hillside
-      const u = side * (1.32 + Math.pow(rand(), wMeadow > 0.3 ? 1.15 : 1.35) * maxSpread);
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+      const maxSpread = wMeadow > 0.3 ? 18.5 : 15.5;
+      // Dense overlapping meadow grass sea from path verge (1.18m) outward
+      const u = side * (1.18 + Math.pow(rand(), wMeadow > 0.3 ? 1.28 : 1.35) * maxSpread);
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
 
       // Pine-Needle Clearing rule: keep immediate 1.9m radius around mature forest trunks clear of grass
       if (w.x > 0.35) {
@@ -760,9 +761,10 @@ export class FoliageManager {
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       // Taper turf height shorter right next to the dirt path for organic transition
-      const edgeTaper = smoothstep(1.25, 2.4, Math.abs(u));
-      const scW = 0.85 + rand() * 0.85;
-      const scH = (0.55 + edgeTaper * 0.55) * (0.75 + rand() * 0.55);
+      const edgeTaper = smoothstep(1.15, 2.2, Math.abs(u));
+      const meadowBoost = wMeadow > 0.25 ? 1.25 : 0.88;
+      const scW = (0.95 + rand() * 0.90) * (wMeadow > 0.25 ? 1.15 : 1.0);
+      const scH = (0.62 + edgeTaper * 0.52) * (0.78 + rand() * 0.55) * meadowBoost;
       dummy.scale.set(scW, scH, scW);
       dummy.updateMatrix();
 
@@ -786,13 +788,13 @@ export class FoliageManager {
 
       // No stiff grass stalks in rocky Barrens or sheer Cliffside Gorge
       if (wBarrens + wGorge > 0.35) continue;
-      const tuftChance = wMeadow * 0.55 + w.y * 0.65 + w.x * 0.52 + w.z * 0.60;
+      const tuftChance = wMeadow * 0.92 + w.y * 0.72 + w.x * 0.52 + w.z * 0.78;
       if (rand() > tuftChance) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
       // Keep mid-height grass back from the bare dirt edge (2.0m+) so short turf bridges the gap naturally
       const u = side * (2.05 + Math.pow(rand(), 1.25) * (wMeadow > 0.3 ? 18.0 : 10.5));
-      if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+      if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
@@ -814,7 +816,7 @@ export class FoliageManager {
         // Broad organic golden-brush & occasional crimson heather shrub patches
         const crimsonMask = Math.sin(s * 0.052 - u * 0.08 + 1.2);
         const sIdx = rand() < 0.52 ? 0 : 1;
-        if (nShrub[sIdx] < CAPS.shrubPerVariant && !(w.z > 0.25 && u > 2.8 && u < 16.5)) {
+        if (nShrub[sIdx] < CAPS.shrubPerVariant && !(w.z > 0.25 && u > 5.2 && u < 13.8)) {
           const sy = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
           dummy.position.set(frame.position.x + frame.right.x * u, sy - 0.06, frame.position.z + frame.right.z * u);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);

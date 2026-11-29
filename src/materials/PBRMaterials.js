@@ -90,12 +90,15 @@ export function createPBRMaterials(envMap) {
     shader.vertexShader =
       `
       varying vec3 vMacroWorldPos;
+      varying vec3 vMacroWorldNormal;
+      varying vec3 vMacroWorldNormal;
       ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         vMacroWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vMacroWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         `
       );
 
@@ -161,7 +164,7 @@ export function createPBRMaterials(envMap) {
 
           // Strong Value Contrast (Happy Run style): bright warm sandy-ochre footpath vs deeper golden-olive forest floor
           vec3 goldenForestFloor = mossLinear * vec3(0.92, 0.82, 0.56);
-          vec3 freshMeadowGreen = mossLinear * vec3(1.22, 1.56, 0.90) + vec3(0.05, 0.12, 0.02);
+          vec3 freshMeadowGreen = mossLinear * vec3(1.35, 1.72, 0.86) + vec3(0.08, 0.16, 0.025);
           vec3 groundFoliageCol = mix(goldenForestFloor, freshMeadowGreen, uMeadowWeight);
 
           vec3 brightSandTrail = wornTrail * vec3(1.48, 1.32, 1.04) + vec3(0.055, 0.038, 0.016);
@@ -175,14 +178,27 @@ export function createPBRMaterials(envMap) {
           vec3 macroTint = mix(vec3(0.92, 0.97, 0.88), vec3(1.08, 1.01, 0.90), mLarge);
           diffuseColor.rgb *= macroShade * macroTint;
 
+          // Steep-slope triplanar cliff-rock strata shading:
+          // prevents steep Cliffside Gorge & Ridge walls from looking like stretched smooth brown dirt
+          float slopeSteep = smoothstep(0.84, 0.48, abs(vMacroWorldNormal.y));
+          if (slopeSteep > 0.01) {
+            float strataY = macroNoise(vec2(vMacroWorldPos.y * 0.85, (vMacroWorldPos.x + vMacroWorldPos.z) * 0.14));
+            float crack = macroNoise(vec2(vMacroWorldPos.y * 2.4, (vMacroWorldPos.x - vMacroWorldPos.z) * 0.55));
+            float crag = smoothstep(0.25, 0.78, strataY * 0.65 + crack * 0.35);
+            vec3 darkCliff = vec3(0.11, 0.10, 0.095);
+            vec3 lightCliff = vec3(0.30, 0.25, 0.21);
+            vec3 cliffCol = mix(darkCliff, lightCliff, crag);
+            diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeSteep * 0.92);
+          }
+
           // Dark moisture crease along carved trail verge & rocky creek banks (softened in dry sunlit meadow)
-          float creaseWeight = mix(0.42, 0.16, uMeadowWeight);
-          diffuseColor.rgb *= (1.0 - clamp(vColor.b * creaseWeight, 0.0, 0.45));
+          float creaseWeight = mix(0.36, 0.14, uMeadowWeight);
+          diffuseColor.rgb *= (1.0 - clamp(vColor.b * creaseWeight, 0.0, 0.42));
         #endif
         `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_leading_line_v8';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_cliff_strata_v9';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,
@@ -317,13 +333,13 @@ export function createPBRMaterials(envMap) {
   });
 
   const water = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#1e2726'),
-    roughness: 0.28,
-    metalness: 0.05,
+    color: new THREE.Color('#3a5c6b'),
+    roughness: 0.14,
+    metalness: 0.15,
     transparent: true,
-    opacity: 0.86,
+    opacity: 0.84,
     envMap,
-    envMapIntensity: 0.75,
+    envMapIntensity: 1.55,
   });
 
   return {

@@ -446,27 +446,27 @@ export class TrailSpline {
       lipLift +
       (farHill + warpedFbm * (0.55 + reliefScale * 2.1) + detailFbm * 0.18) * edgeBlend;
 
-    // 1. Sunset Ridge — dramatic misty valley drop-off on left, stratified ridged hill on right
+    // 1. Sunset Ridge — scenic forested valley slope on left (gentler drop for clean transitions), ridged hill on right
     let ridgeOffset = lipLift;
     if (lateralU < -pathHalf) {
-      const drop = -Math.min(distOut * 0.36, 13.5);
-      const strata = (ridged - 0.5) * (1.1 + reliefScale * 1.8);
-      ridgeOffset += (drop + warpedFbm * 1.15 + strata) * edgeBlend;
+      const drop = -Math.min(distOut * 0.24, 9.2);
+      const strata = (ridged - 0.5) * (0.9 + reliefScale * 1.4);
+      ridgeOffset += (drop + warpedFbm * 1.05 + strata) * edgeBlend;
     } else {
       const climb = Math.min(0.24 + distOut * 0.26, 8.2);
       const crest = ridged * (1.2 + reliefScale * 2.1);
       ridgeOffset += (climb + warpedFbm * 0.95 + crest * 0.55 + detailFbm * 0.22) * edgeBlend;
     }
 
-    // 2. Moss Creek — sunken rocky stream channel on the right (+5..+16) or under bridge
-    const creekBase = Math.min(0.24 + distOut * 0.125, 3.4);
+    // 2. Moss Creek — clear sunken stream channel (+4.2..+14.8) so glistening water sits visibly below lush banks
+    const creekBase = Math.min(0.20 + distOut * 0.085, 2.8);
     let creekOffset =
       lipLift +
-      (creekBase + warpedFbm * (0.72 + reliefScale * 1.1) + detailFbm * 0.22) * edgeBlend;
-    if (lateralU > 2.8 && lateralU < 17.0) {
-      const channel = Math.sin(((lateralU - 2.8) / 14.2) * Math.PI);
-      const bedRough = (ridged - 0.45) * 0.38;
-      creekOffset -= channel * (1.75 - bedRough);
+      (creekBase + warpedFbm * (0.55 + reliefScale * 0.9) + detailFbm * 0.18) * edgeBlend;
+    if (lateralU > 3.6 && lateralU < 15.6) {
+      const channel = Math.sin(((lateralU - 3.6) / 12.0) * Math.PI);
+      const bedRough = (ridged - 0.45) * 0.28;
+      creekOffset -= Math.pow(channel, 0.72) * (2.65 - bedRough);
     }
     if (isBridge && setPiece.type === 'creek_bridge') {
       const underBridge = 1.0 - smoothstep(1.6, 8.5, absU);
@@ -490,12 +490,14 @@ export class TrailSpline {
       const ledgeStrata = Math.sin(absU * 0.85 + s * 0.06) * 0.75 + (ridged - 0.35) * 2.8;
       gorgeOffset = lipLift * 0.5 + (wallRise + ledgeStrata * reliefScale + warpedFbm * 1.2) * edgeBlend;
     } else {
-      // Sheer canyon drop on left (-2..-16), then steep opposing canyon cliff wall (-18..-44)
+      // Sheer canyon drop on left (-2..-15), then terraced opposing rocky cliff wall (-16..-44)
       const dropRamp = smoothstep(1.25, 7.5, absU);
-      const chasmDepth = -14.8 * dropRamp;
-      const oppositeWall = smoothstep(14.5, 34.0, absU) * 29.0;
-      const canyonNoise = (ridged - 0.4) * 2.4 * reliefScale + warpedFbm * 1.1;
-      gorgeOffset = (chasmDepth + oppositeWall + canyonNoise) * edgeBlend;
+      const chasmDepth = -13.2 * dropRamp;
+      const rawWall = smoothstep(14.0, 32.0, absU);
+      // Terraced cliff steps break up the smooth ramp silhouette into real canyon strata
+      const terraced = rawWall * 19.5 + Math.sin(rawWall * Math.PI * 4.0) * 0.95 * rawWall;
+      const canyonNoise = (ridged - 0.35) * 3.1 * reliefScale + warpedFbm * 1.4;
+      gorgeOffset = (chasmDepth + terraced + canyonNoise) * edgeBlend;
     }
     if (isBridge && setPiece.type === 'gorge_bridge') {
       // Deep chasm directly under the gorge crossing bridge
