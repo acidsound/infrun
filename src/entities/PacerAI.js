@@ -3,10 +3,10 @@ import { CONFIG } from '../config.js';
 
 /**
  * Companion Pacer AI:
- * 1. Opening / BECKON: Starts ahead on the trail, half-turned looking back over her shoulder
- *    and beckoning the runner forward (zero jarring teleport when clicking Start).
- * 2. DISTANT_RUN: Once the user starts moving, smoothly turns forward and stays 11.5m-17.5m ahead.
- * 3. BECKON (mid-run): If the user pauses and distance exceeds effectiveBeckonLead, waits and waves again.
+ * 1. INTRO_PASS: Starts just behind/right of the player on page load and runs swiftly past
+ *    into the sunlit forest ahead, then naturally settles into BECKON without resetting on Start.
+ * 2. DISTANT_RUN: Stays 11.5m-17.5m ahead as a crisp human guide silhouette.
+ * 3. BECKON: Stands grounded on both feet, half-turned looking back over her shoulder & waving.
  */
 export class PacerAI {
   constructor(character, trailSpline, callbacks = {}) {
@@ -15,14 +15,14 @@ export class PacerAI {
     this.onStep = callbacks.onStep || null;
     this.onBeckonStart = callbacks.onBeckonStart || null;
 
-    this.s = 13.5;
-    this.lateralOffset = 0.25;
-    this.speed = 0;
-    this.state = 'BECKON'; // 'DISTANT_RUN' | 'BECKON'
+    this.s = CONFIG.PACER.introStartS;
+    this.lateralOffset = 0.85;
+    this.speed = CONFIG.PACER.introSpeed;
+    this.state = 'INTRO_PASS'; // 'INTRO_PASS' | 'DISTANT_RUN' | 'BECKON'
 
-    this.turnBlend = 1;
-    this.waveBlend = 1;
-    this._beckonNotified = true;
+    this.turnBlend = 0;
+    this.waveBlend = 0;
+    this._beckonNotified = false;
   }
 
   resetNearPlayer(playerS) {
@@ -35,18 +35,14 @@ export class PacerAI {
     this._beckonNotified = false;
   }
 
-  /**
-   * Places the pacer already ahead on the sunlit trail in an inviting over-the-shoulder
-   * beckoning pose so the opening screen and start transition are completely seamless.
-   */
-  resetWaitingAheadAt(playerS) {
-    this.s = playerS + 13.5;
-    this.lateralOffset = 0.22;
-    this.speed = 0;
-    this.state = 'BECKON';
-    this.turnBlend = 1;
-    this.waveBlend = 1;
-    this._beckonNotified = true;
+  resetIntroAt(playerS) {
+    this.s = playerS + CONFIG.PACER.introStartS;
+    this.lateralOffset = 0.85;
+    this.speed = CONFIG.PACER.introSpeed;
+    this.state = 'INTRO_PASS';
+    this.turnBlend = 0;
+    this.waveBlend = 0;
+    this._beckonNotified = false;
   }
 
   update(dt, playerS, playerSpeed) {
@@ -63,7 +59,11 @@ export class PacerAI {
     );
 
     // State machine
-    if (this.state === 'BECKON') {
+    if (this.state === 'INTRO_PASS') {
+      if (lead >= cfg.idealLeadMin) {
+        this.state = 'DISTANT_RUN';
+      }
+    } else if (this.state === 'BECKON') {
       if (playerSpeed > 1.15 || lead < cfg.minLead + 1.0) {
         this.state = 'DISTANT_RUN';
         this._beckonNotified = false;
@@ -82,7 +82,9 @@ export class PacerAI {
 
     // Speed control
     let targetSpeed = cfg.baseRunSpeed;
-    if (this.state === 'BECKON') {
+    if (this.state === 'INTRO_PASS') {
+      targetSpeed = Math.max(cfg.introSpeed, playerSpeed + 2.5);
+    } else if (this.state === 'BECKON') {
       targetSpeed = 0;
     } else {
       if (lead < cfg.minLead) {
@@ -100,13 +102,13 @@ export class PacerAI {
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 4.0));
     this.s += this.speed * dt;
 
-    // Strictly prevent closing distance below minLead while running
+    // Once past intro, strictly prevent closing distance below minLead while running
     if (this.state === 'DISTANT_RUN' && this.s - playerS < cfg.minLead) {
       this.s = playerS + cfg.minLead;
     }
 
-    // Center smoothly on the trail when running; slight natural shoulder offset while beckoning
-    const targetLat = this.state === 'BECKON' ? 0.22 : 0.0;
+    // Smoothly merge lateral offset from right shoulder (+0.85m) to centerline (0)
+    const targetLat = this.state === 'INTRO_PASS' && lead < 4.0 ? 0.85 : this.state === 'BECKON' ? 0.18 : 0.0;
     this.lateralOffset = THREE.MathUtils.lerp(this.lateralOffset, targetLat, Math.min(1, dt * 2.2));
 
     const targetTurn = this.state === 'BECKON' ? 1.0 : 0.0;
@@ -117,6 +119,9 @@ export class PacerAI {
     const sampleS = Math.max(0, this.s);
     const frame = this.trailSpline.getFrameAt(sampleS);
     const pos = frame.position.clone();
+    if (this.s < 0) {
+      pos.addScaledVector(frame.tangent, this.s);
+    }
     pos.addScaledVector(frame.right, this.lateralOffset);
 
     const groundY = frame.isBridge

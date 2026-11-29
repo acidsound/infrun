@@ -7,8 +7,8 @@ const TARGET_RUNNER_HEIGHT = 1.70;      // Matches 165-170cm WebXR player scale 
 
 /**
  * Companion runner backed by local pacer_runner.glb (seamless 2.0s in-place run subclip).
- * Uses deterministic mixer.setTime() evaluation so procedural over-the-shoulder beckoning
- * (half-turned torso, slow left-hand wave, gently nodding head) never accumulates or spins.
+ * Captures the exact standing bind pose (skeleton.pose()) so pausing to beckon smoothly
+ * grounds both feet on the trail with zero bone-rotation accumulation or spinning glitches.
  */
 export class PacerCharacter {
   constructor(scene) {
@@ -23,11 +23,12 @@ export class PacerCharacter {
     this.runAction = null;
     this.idleAction = null;
     this.hasSeparateIdle = false;
-    this.isDefaultLocalModel = true;
-    this.baseRunTimeScale = 1.55; // ~30% calmer natural running cadence
-    this.bounds = { height: TARGET_RUNNER_HEIGHT, depth: 0.4, minY: 0 };
+    this.baseRunTimeScale = 1.12; // ~30% calmer natural running cadence
+    this.bounds = { height: TARGET_RUNNER_HEIGHT, depth: 0.42, minY: 0 };
 
     this.bones = {};
+    this.skeletonBones = [];
+    this.bindPose = new Map(); // bone -> { pos: Vector3, quat: Quaternion }
     this._runTime = 0;
     this._wavePhase = 0;
     this._stepPhase = 0;
@@ -59,12 +60,26 @@ export class PacerCharacter {
     this.pivotGroup.add(this._fallback);
   }
 
-  _collectBones(root) {
+  _captureBindPoseAndBones(root) {
     this.bones = {};
+    this.skeletonBones = [];
+    this.bindPose.clear();
+
+    // Reset SkinnedMesh to its exact standing bind pose (both feet flat on y=0) before snapshotting
+    const skinned = root.getObjectByProperty('isSkinnedMesh', true);
+    if (skinned && skinned.skeleton) {
+      skinned.skeleton.pose();
+    }
+
     root.traverse((obj) => {
       if (!obj.isBone) return;
-      const nl = obj.name.toLowerCase();
+      this.skeletonBones.push(obj);
+      this.bindPose.set(obj, {
+        pos: obj.position.clone(),
+        quat: obj.quaternion.clone(),
+      });
 
+      const nl = obj.name.toLowerCase();
       if (nl === 'body_lower' || nl.includes('spine1') || nl === 'spine') {
         if (!this.bones.spineLower) this.bones.spineLower = obj;
       }
@@ -78,13 +93,14 @@ export class PacerCharacter {
         this.bones.head = obj;
       }
 
-      // Left arm & hand (primary over-the-shoulder waving arm)
+      // Left arm & hand (over-the-shoulder waving arm)
       if (nl === 'shoulder.l' || nl.includes('leftshoulder')) this.bones.leftShoulder = obj;
       if (nl === 'arm_upper.l' || nl.includes('leftarm')) this.bones.leftArm = obj;
       if (nl === 'arm_lower.l' || nl.includes('leftforearm')) this.bones.leftForeArm = obj;
       if (nl === 'hand.l' || nl.includes('lefthand')) this.bones.leftHand = obj;
 
-      // Right arm (relaxed natural counterbalance)
+      // Right arm (relaxed down at side while waving)
+      if (nl === 'shoulder.r' || nl.includes('rightshoulder')) this.bones.rightShoulder = obj;
       if (nl === 'arm_upper.r' || nl.includes('rightarm')) this.bones.rightArm = obj;
       if (nl === 'arm_lower.r' || nl.includes('rightforearm')) this.bones.rightForeArm = obj;
     });
@@ -95,7 +111,7 @@ export class PacerCharacter {
       if (obj.isMesh) {
         obj.castShadow = true;
         obj.receiveShadow = true;
-        obj.frustumCulled = false; // Prevent skinned mesh culling flicker
+        obj.frustumCulled = false;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!mat) continue;
@@ -118,13 +134,13 @@ export class PacerCharacter {
       const gltf = await loader.loadAsync(DEFAULT_PACER_URL);
       const model = gltf.scene;
       this._setupMaterials(model);
-      this._collectBones(model);
+      this._captureBindPoseAndBones(model);
 
-      // Exact WebXR 165-170cm scale & clean ground contact (avoids SkinnedMesh Box3 mis-rotation/sinking)
+      // Exact WebXR 165-170cm scale & clean ground contact
       const scale = TARGET_RUNNER_HEIGHT / DEFAULT_MODEL_RAW_HEIGHT;
       model.scale.setScalar(scale);
-      model.rotation.set(0, Math.PI, 0); // Model faces +Z; rotate cleanly to -Z forward
-      model.position.set(0, 0.045 * scale, 0); // Compensate root Y=-0.039 so shoes rest right on trail
+      model.rotation.set(0, Math.PI, 0); // Model faces +Z; flip to -Z forward
+      model.position.set(0, 0.02 * scale, 0); // Shoes sit cleanly on top of the trail surface
 
       if (this._fallback) {
         this.pivotGroup.remove(this._fallback);
@@ -132,16 +148,15 @@ export class PacerCharacter {
       }
       this.pivotGroup.add(model);
       this._model = model;
-      this.isDefaultLocalModel = true;
 
       this.mixer = new THREE.AnimationMixer(model);
       this.hasSeparateIdle = false;
-      this.baseRunTimeScale = 1.55;
+      this.baseRunTimeScale = 1.12;
       this._runTime = 0;
 
       if (gltf.animations && gltf.animations.length > 0) {
         const rawClip = gltf.animations[0];
-        // Trim 6.67s clip to exact 2.00s (frames 0..60 @ 30fps) for seamless loop
+        // Trim 6.67s clip to exact 2.00s (frames 0..60 @ 30fps) for seamless run loop
         const seamlessRun =
           rawClip.duration > 2.2
             ? THREE.AnimationUtils.subclip(rawClip, 'run_loop', 0, 60, 30)
@@ -178,7 +193,7 @@ export class PacerCharacter {
 
     const model = gltf.scene;
     this._setupMaterials(model);
-    this._collectBones(model);
+    this._captureBindPoseAndBones(model);
 
     model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
@@ -192,7 +207,6 @@ export class PacerCharacter {
 
     this.pivotGroup.add(model);
     this._model = model;
-    this.isDefaultLocalModel = false;
     this.mixer = new THREE.AnimationMixer(model);
     this.baseRunTimeScale = 0.85;
     this.hasSeparateIdle = false;
@@ -237,16 +251,14 @@ export class PacerCharacter {
       bankAngle = 0,
     } = animState;
 
-    // Half-body three-quarter turn (~40 deg) over left shoulder so feet stay poised forward
-    this.pivotGroup.rotation.y = -turnBlend * 0.70;
+    // Half-body three-quarter turn (~38 deg) over left shoulder; hips stay poised along the trail
+    this.pivotGroup.rotation.y = -turnBlend * 0.66;
     this.pivotGroup.rotation.z = bankAngle * (1 - turnBlend);
     this.pivotGroup.rotation.x = -slopePitch * 0.35 * (1 - turnBlend);
 
-    const freq = Math.max(0.5, speed * 1.65);
-    this._stepPhase += dt * freq;
-    this._wavePhase += dt * 2.75; // Slow, warm, natural waving rhythm
+    this._wavePhase += dt * 2.5; // Slow, warm, natural waving rhythm
 
-    const s = Math.sin(this._stepPhase);
+    const s = Math.sin(this._runTime * Math.PI);
     let stepTriggered = false;
     let stepSide = 'L';
     if (speed > 0.8 && waveBlend < 0.3) {
@@ -261,74 +273,92 @@ export class PacerCharacter {
     this._prevSin = s;
 
     if (this.mixer) {
-      const runWeight = this.hasSeparateIdle ? 1.0 - waveBlend : 1.0;
-      if (this.runAction) {
-        this.runAction.setEffectiveWeight(runWeight);
-      }
-      if (this.idleAction) {
-        this.idleAction.setEffectiveWeight(waveBlend);
+      // 1. Always restore every bone to clean bind pose FIRST so zero previous-frame delta can EVER accumulate!
+      for (let i = 0; i < this.skeletonBones.length; i++) {
+        const bone = this.skeletonBones[i];
+        const bp = this.bindPose.get(bone);
+        if (bp) {
+          bone.position.copy(bp.pos);
+          bone.quaternion.copy(bp.quat);
+        }
       }
 
-      // Advance run clock when running; gently settle to neutral grounded stance (t=0 or t=1) when beckoning
-      const strideSpeed = THREE.MathUtils.clamp(speed / 4.8, 0.0, 1.35) * this.baseRunTimeScale;
-      if (waveBlend > 0.5 && speed < 0.4) {
-        const nearestNeutral = Math.round(this._runTime);
-        this._runTime = THREE.MathUtils.lerp(this._runTime, nearestNeutral, Math.min(1, dt * 6.0));
+      // 2. Evaluate running animation cleanly when moving (or blending out of run)
+      const strideSpeed = THREE.MathUtils.clamp((speed / 5.2) * this.baseRunTimeScale, 0.0, 1.38);
+      if (this.hasSeparateIdle) {
+        if (this.runAction) this.runAction.setEffectiveWeight(1.0 - waveBlend);
+        if (this.idleAction) this.idleAction.setEffectiveWeight(waveBlend);
+        this.mixer.update(dt * Math.max(0.35, strideSpeed));
       } else {
-        this._runTime += dt * strideSpeed * (1.0 - waveBlend * 0.92);
+        if (waveBlend < 0.999) {
+          this._runTime += dt * Math.max(0.001, strideSpeed * (1.0 - waveBlend * 0.85));
+          if (this.runAction) this.runAction.setEffectiveWeight(1.0);
+          this.mixer.setTime(this._runTime);
+        }
+
+        // 3. Smoothly blend ALL bones from mid-stride run into the grounded 2-foot standing bindPose
+        //    so both shoes plant firmly on the ground when stopping to beckon!
+        if (waveBlend > 0.001) {
+          for (let i = 0; i < this.skeletonBones.length; i++) {
+            const bone = this.skeletonBones[i];
+            const bp = this.bindPose.get(bone);
+            if (bp) {
+              bone.position.lerp(bp.pos, waveBlend);
+              bone.quaternion.slerp(bp.quat, waveBlend);
+            }
+          }
+        }
       }
 
-      // Always call mixer.setTime() so every bone quaternion is freshly reset from the clip
-      // before our procedural over-the-shoulder pose is applied ONCE (zero frame accumulation!).
-      this.mixer.setTime(this._runTime);
-
+      // 4. Apply over-the-shoulder half-turn + slow left-hand wave + gently nodding head ONCE per frame
       if (waveBlend > 0.01) {
         const w = waveBlend;
-        const slowWave = Math.sin(this._wavePhase);            // Gentle slow wave cycle
-        const handFollow = Math.sin(this._wavePhase - 0.55);   // Soft wrist follow-through
-        const headSway = Math.sin(this._wavePhase * 0.5);      // Slow companion head nod/sway
+        const slowWave = Math.sin(this._wavePhase);          // Gentle waving sweep
+        const handFollow = Math.sin(this._wavePhase - 0.55); // Soft wrist follow-through
+        const headNod = Math.sin(this._wavePhase * 0.5);     // Slow welcoming head nod
 
         // Upper torso twists back over left shoulder (half-turn contrapposto)
-        this._applyLocalDeltaRotation(this.bones.spineLower, 0.05 * w, -0.30 * w, -0.04 * w);
-        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.08 * w, -0.44 * w, -0.05 * w);
+        this._applyLocalDeltaRotation(this.bones.spineLower, 0.04 * w, -0.26 * w, -0.03 * w);
+        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.07 * w, -0.40 * w, -0.04 * w);
 
-        // Neck & head look back over the left shoulder, gently bowed & nodding slowly with the wave
+        // Neck & head look back over left shoulder, gently bowed & nodding slowly in sync with the wave
         this._applyLocalDeltaRotation(
           this.bones.neck,
-          (0.10 + headSway * 0.05) * w,
+          (0.10 + headNod * 0.05) * w,
           -0.28 * w,
-          (0.05 + slowWave * 0.04) * w
+          (0.04 + slowWave * 0.04) * w
         );
         this._applyLocalDeltaRotation(
           this.bones.head,
-          (0.14 + headSway * 0.07) * w,
+          (0.14 + headNod * 0.08) * w,
           -0.26 * w,
-          (0.06 + slowWave * 0.06) * w
+          (0.05 + slowWave * 0.06) * w
         );
 
-        // Left arm reaches back & waves slowly ("come here" beckoning gesture)
-        this._applyLocalDeltaRotation(this.bones.leftShoulder, 0.0, -0.16 * w, -0.12 * w);
+        // Left arm lifts & reaches back in a slow, warm "come here" beckoning wave
+        this._applyLocalDeltaRotation(this.bones.leftShoulder, 0.0, -0.14 * w, -0.10 * w);
         this._applyLocalDeltaRotation(
           this.bones.leftArm,
-          (-0.52 + slowWave * 0.24) * w,
-          -0.36 * w,
-          (0.46 - slowWave * 0.16) * w
+          (-0.48 + slowWave * 0.22) * w,
+          -0.32 * w,
+          (0.42 - slowWave * 0.14) * w
         );
         this._applyLocalDeltaRotation(
           this.bones.leftForeArm,
-          (-0.56 - slowWave * 0.40) * w,
-          -0.12 * w,
+          (-0.55 - slowWave * 0.42) * w,
+          -0.10 * w,
           0.0
         );
         this._applyLocalDeltaRotation(
           this.bones.leftHand,
-          (-0.20 - handFollow * 0.34) * w,
+          (-0.18 - handFollow * 0.34) * w,
           0.0,
           0.0
         );
 
-        // Right arm relaxes naturally as counterbalance
-        this._applyLocalDeltaRotation(this.bones.rightArm, 0.16 * w, 0.08 * w, -0.12 * w);
+        // Right arm relaxes naturally down beside her hip (softening the A-pose angle)
+        this._applyLocalDeltaRotation(this.bones.rightArm, 0.12 * w, 0.06 * w, -0.34 * w);
+        this._applyLocalDeltaRotation(this.bones.rightForeArm, -0.18 * w, 0.0, 0.0);
       }
     } else if (this._fallback) {
       this._fallback.position.y = Math.abs(s) * 0.045 * Math.min(1, speed / 4.5);

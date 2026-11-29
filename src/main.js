@@ -148,7 +148,7 @@ const shareCard = new ShareCardGenerator();
 const START_S = 36;
 trailSpline.ensureGeneratedAhead(START_S);
 locomotion.warpToSplineS(START_S);
-pacerAI.resetWaitingAheadAt(START_S);
+pacerAI.resetIntroAt(START_S);
 terrainManager.update(START_S);
 // Pre-position pacer & camera before first render so frame 0 has zero jump or void glitch
 pacerAI.update(0.001, START_S, 0);
@@ -405,8 +405,8 @@ window.addEventListener('keydown', (e) => {
 const debugState = {
   s: 0,
   speed: 0,
-  pacerState: 'BECKON',
-  pacerLead: 13.5,
+  pacerState: 'INTRO_PASS',
+  pacerLead: -2.2,
   pacerLoaded: false,
   pacerBounds: pacerCharacter.bounds,
   zoneName: 'Spruce Forest',
