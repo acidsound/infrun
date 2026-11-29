@@ -575,8 +575,12 @@ export class LandmarksManager {
       const chance = (0.45 + wBarrens * 0.52 + wGorge * 0.35) * (1.0 - wMeadow * 0.85);
       if (rand() > chance) continue;
 
-      const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
-      const u = side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
+      const isCreek = f.biomeWeights.z > 0.35;
+      const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : isCreek ? (rand() < 0.75 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
+      const u =
+        isCreek && side > 0
+          ? 3.4 + rand() * 11.8 // Shoreline & partially submerged stream rocks in Moss Creek
+          : side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
       const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
       dummy.position.set(f.position.x + f.right.x * u, y - 0.14, f.position.z + f.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
