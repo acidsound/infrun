@@ -100,53 +100,83 @@ export class TiltShiftPostProcess {
           return fract((p3.x + p3.y) * p3.z);
         }
 
-        // Sub-pixel FXAA + subtle Pro-Mist optical edge diffusion to eliminate raw offscreen RT aliasing
-        vec3 sampleSoftAA(sampler2D tex, vec2 uv, vec2 texel) {
-          vec3 rgbNW = texture2D(tex, clamp(uv + vec2(-1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbNE = texture2D(tex, clamp(uv + vec2( 1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSW = texture2D(tex, clamp(uv + vec2(-1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSE = texture2D(tex, clamp(uv + vec2( 1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
+        // Perceptual-luma FXAA + Depth-Discontinuity Silhouette AA + Pro-Mist Soft Diffusion
+        // Catches dark-on-dark silhouettes (e.g., runner's dark legs on brown dirt) that linear FXAA misses.
+        float perceptualLuma(vec3 rgb) {
+          vec3 g = sqrt(max(rgb, vec3(0.0)));
+          return dot(g, vec3(0.299, 0.587, 0.114));
+        }
+
+        vec3 sampleSoftAA(sampler2D tex, sampler2D depthTex, vec2 uv, vec2 texel, float centerDepth) {
+          vec2 uvNW = clamp(uv + vec2(-1.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvNE = clamp(uv + vec2( 1.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvSW = clamp(uv + vec2(-1.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvSE = clamp(uv + vec2( 1.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvN  = clamp(uv + vec2( 0.0, -1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvS  = clamp(uv + vec2( 0.0,  1.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvW  = clamp(uv + vec2(-1.0,  0.0) * texel, vec2(0.001), vec2(0.999));
+          vec2 uvE  = clamp(uv + vec2( 1.0,  0.0) * texel, vec2(0.001), vec2(0.999));
+
+          vec3 rgbNW = texture2D(tex, uvNW).rgb;
+          vec3 rgbNE = texture2D(tex, uvNE).rgb;
+          vec3 rgbSW = texture2D(tex, uvSW).rgb;
+          vec3 rgbSE = texture2D(tex, uvSE).rgb;
+          vec3 rgbN  = texture2D(tex, uvN).rgb;
+          vec3 rgbS  = texture2D(tex, uvS).rgb;
+          vec3 rgbW  = texture2D(tex, uvW).rgb;
+          vec3 rgbE  = texture2D(tex, uvE).rgb;
           vec3 rgbM  = texture2D(tex, uv).rgb;
 
-          vec3 lumaW = vec3(0.299, 0.587, 0.114);
-          float lumaNW = dot(rgbNW, lumaW);
-          float lumaNE = dot(rgbNE, lumaW);
-          float lumaSW = dot(rgbSW, lumaW);
-          float lumaSE = dot(rgbSE, lumaW);
-          float lumaM  = dot(rgbM,  lumaW);
+          // Depth-discontinuity silhouette detector (catches every 3D geometry outline even at low color contrast)
+          float dN = linearizeDepth(texture2D(depthTex, uvN).r);
+          float dS = linearizeDepth(texture2D(depthTex, uvS).r);
+          float dW = linearizeDepth(texture2D(depthTex, uvW).r);
+          float dE = linearizeDepth(texture2D(depthTex, uvE).r);
+          float maxDepthJump = max(
+            max(abs(dN - centerDepth), abs(dS - centerDepth)),
+            max(abs(dW - centerDepth), abs(dE - centerDepth))
+          );
+          float depthEdge = smoothstep(0.18, 1.4, maxDepthJump / max(centerDepth * 0.08, 0.35));
+
+          // Perceptual sRGB-space luma FXAA
+          float lumaNW = perceptualLuma(rgbNW);
+          float lumaNE = perceptualLuma(rgbNE);
+          float lumaSW = perceptualLuma(rgbSW);
+          float lumaSE = perceptualLuma(rgbSE);
+          float lumaM  = perceptualLuma(rgbM);
 
           float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
           float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
           float contrast = lumaMax - lumaMin;
 
-          if (contrast < max(0.025, lumaMax * 0.07)) {
-            return rgbM;
+          vec3 aaCol = rgbM;
+          if (contrast >= 0.012 || depthEdge > 0.05) {
+            vec2 dir;
+            dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+            dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+
+            float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+            float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+            dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * texel;
+
+            vec3 rgbA = 0.5 * (
+              texture2D(tex, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
+              texture2D(tex, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
+            );
+            vec3 rgbB = rgbA * 0.5 + 0.25 * (
+              texture2D(tex, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
+              texture2D(tex, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
+            );
+
+            float lumaB = perceptualLuma(rgbB);
+            aaCol = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
           }
 
-          vec2 dir;
-          dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
-          dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
-
-          float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
-          float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-          dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * texel;
-
-          vec3 rgbA = 0.5 * (
-            texture2D(tex, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
-            texture2D(tex, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
-          );
-          vec3 rgbB = rgbA * 0.5 + 0.25 * (
-            texture2D(tex, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
-            texture2D(tex, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
-          );
-
-          float lumaB = dot(rgbB, lumaW);
-          vec3 aaCol = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-
-          // Gentle optical Pro-Mist diffusion on high-contrast silhouette edges
-          vec3 softAvg = 0.25 * (rgbNW + rgbNE + rgbSW + rgbSE);
-          float edgeSoft = smoothstep(0.05, 0.32, contrast) * 0.24;
-          return mix(aaCol, softAvg, edgeSoft);
+          // Smooth 8-neighbor Gaussian silhouette blend + Pro-Mist optical edge softening
+          vec3 gauss8 = (rgbN + rgbS + rgbW + rgbE) * 0.16 + (rgbNW + rgbNE + rgbSW + rgbSE) * 0.09;
+          float lumaSoft = smoothstep(0.03, 0.24, contrast) * 0.36;
+          float silhouetteSoft = max(lumaSoft, depthEdge * 0.62);
+          return mix(aaCol, gauss8, silhouetteSoft);
         }
 
         void main() {
@@ -156,7 +186,7 @@ export class TiltShiftPostProcess {
           float centerCoC = computeCoC(centerDepth, vUv) * (1.0 - isSky * 0.72);
 
           // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh (clamped far radius preserves vista detail)
-          vec3 accum = sampleSoftAA(tColor, vUv, uTexelSize);
+          vec3 accum = sampleSoftAA(tColor, tDepth, vUv, uTexelSize, centerDepth);
           float totalWeight = 1.0;
 
           if (centerCoC > 0.018) {
