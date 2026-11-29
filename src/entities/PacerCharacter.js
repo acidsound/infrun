@@ -345,28 +345,35 @@ export class PacerCharacter {
           (0.04 + (beckon01 - 0.5) * 0.06) * w
         );
 
-        // Right shoulder retracts +25 deg (-0.44 rad) back toward player and lifts arm to shoulder height
-        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.06 * w, -0.44 * w, 0.18 * w);
+        // Raise right arm straight up toward the sky (+Y) with forearm close to her right ear
+        // (computed directly from pacer_runner.glb bone local axes: +Z rotation lifts local +Y to world +Y)
+        const waveSin = Math.sin(this._wavePhase);
+        const wristSin = Math.sin(this._wavePhase - 0.45);
+
+        // Gently lift & open right shoulder to support the overhead arm
+        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.28 * w, -0.18 * w, 0.0);
+
+        // Upper arm points nearly straight up toward the sky (+2.08 rad around local Z) with subtle sway
         this._applyLocalDeltaRotation(
           this.bones.rightArm,
-          (-0.42 - beckon01 * 0.12) * w,
-          -0.52 * w,
-          (0.62 + beckon01 * 0.08) * w
+          0.08 * w,
+          0.0,
+          (2.08 + waveSin * 0.12) * w
         );
-        // Right elbow supinated (palm up) + 40-deg (0.70 rad) inward bend synced with head nod
-        const elbowBendRad = 0.42 + beckon01 * 0.70;
+
+        // Forearm stays close to her right ear and waves cheerfully inward/outward in the overhead plane
         this._applyLocalDeltaRotation(
           this.bones.rightForeArm,
-          -elbowBendRad * w,
-          0.88 * w,
-          0.0
+          0.0,
+          0.0,
+          (0.24 + waveSin * 0.36) * w
         );
-        // Right wrist curls inward by 30 deg (0.52 rad) on the exact same beat
-        const wristBendRad = 0.10 + beckon01 * 0.52;
+
+        // Open hand follows the overhead wave with soft wrist flex (local +X aligns with world -Z on hand.R)
         this._applyLocalDeltaRotation(
           this.bones.rightHand,
-          -wristBendRad * w,
-          0.42 * w,
+          (-0.14 - wristSin * 0.38) * w,
+          0.0,
           0.0
         );
         // Four non-thumb fingers bend 30 deg (0.52 rad) inward in sync (when present on custom rigs)
