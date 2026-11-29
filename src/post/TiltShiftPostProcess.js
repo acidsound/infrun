@@ -50,55 +50,6 @@ export class TiltShiftPostProcess {
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
-        // Sub-pixel FXAA + subtle Pro-Mist optical edge diffusion to eliminate raw offscreen RT aliasing
-        vec3 sampleSoftAA(sampler2D tex, vec2 uv, vec2 texel) {
-          vec3 rgbNW = texture2D(tex, clamp(uv + vec2(-1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbNE = texture2D(tex, clamp(uv + vec2( 1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSW = texture2D(tex, clamp(uv + vec2(-1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbSE = texture2D(tex, clamp(uv + vec2( 1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
-          vec3 rgbM  = texture2D(tex, uv).rgb;
-
-          vec3 lumaW = vec3(0.299, 0.587, 0.114);
-          float lumaNW = dot(rgbNW, lumaW);
-          float lumaNE = dot(rgbNE, lumaW);
-          float lumaSW = dot(rgbSW, lumaW);
-          float lumaSE = dot(rgbSE, lumaW);
-          float lumaM  = dot(rgbM,  lumaW);
-
-          float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
-          float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-          float contrast = lumaMax - lumaMin;
-
-          if (contrast < max(0.025, lumaMax * 0.07)) {
-            return rgbM;
-          }
-
-          vec2 dir;
-          dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
-          dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
-
-          float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
-          float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-          dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * texel;
-
-          vec3 rgbA = 0.5 * (
-            texture2D(tex, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
-            texture2D(tex, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
-          );
-          vec3 rgbB = rgbA * 0.5 + 0.25 * (
-            texture2D(tex, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
-            texture2D(tex, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
-          );
-
-          float lumaB = dot(rgbB, lumaW);
-          vec3 aaCol = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-
-          // Gentle optical Pro-Mist diffusion on high-contrast silhouette edges
-          vec3 softAvg = 0.25 * (rgbNW + rgbNE + rgbSW + rgbSE);
-          float edgeSoft = smoothstep(0.05, 0.32, contrast) * 0.24;
-          return mix(aaCol, softAvg, edgeSoft);
-        }
-
         void main() {
           vUv = uv;
           gl_Position = vec4(position.xy, 0.0, 1.0);
@@ -147,6 +98,55 @@ export class TiltShiftPostProcess {
           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
           p3 += dot(p3, p3.yzx + 33.33);
           return fract((p3.x + p3.y) * p3.z);
+        }
+
+        // Sub-pixel FXAA + subtle Pro-Mist optical edge diffusion to eliminate raw offscreen RT aliasing
+        vec3 sampleSoftAA(sampler2D tex, vec2 uv, vec2 texel) {
+          vec3 rgbNW = texture2D(tex, clamp(uv + vec2(-1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbNE = texture2D(tex, clamp(uv + vec2( 1.0, -1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbSW = texture2D(tex, clamp(uv + vec2(-1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbSE = texture2D(tex, clamp(uv + vec2( 1.0,  1.0) * texel, vec2(0.001), vec2(0.999))).rgb;
+          vec3 rgbM  = texture2D(tex, uv).rgb;
+
+          vec3 lumaW = vec3(0.299, 0.587, 0.114);
+          float lumaNW = dot(rgbNW, lumaW);
+          float lumaNE = dot(rgbNE, lumaW);
+          float lumaSW = dot(rgbSW, lumaW);
+          float lumaSE = dot(rgbSE, lumaW);
+          float lumaM  = dot(rgbM,  lumaW);
+
+          float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+          float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+          float contrast = lumaMax - lumaMin;
+
+          if (contrast < max(0.025, lumaMax * 0.07)) {
+            return rgbM;
+          }
+
+          vec2 dir;
+          dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+          dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+
+          float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+          float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+          dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * texel;
+
+          vec3 rgbA = 0.5 * (
+            texture2D(tex, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
+            texture2D(tex, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
+          );
+          vec3 rgbB = rgbA * 0.5 + 0.25 * (
+            texture2D(tex, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
+            texture2D(tex, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
+          );
+
+          float lumaB = dot(rgbB, lumaW);
+          vec3 aaCol = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+
+          // Gentle optical Pro-Mist diffusion on high-contrast silhouette edges
+          vec3 softAvg = 0.25 * (rgbNW + rgbNE + rgbSW + rgbSE);
+          float edgeSoft = smoothstep(0.05, 0.32, contrast) * 0.24;
+          return mix(aaCol, softAvg, edgeSoft);
         }
 
         void main() {
