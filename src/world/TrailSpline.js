@@ -82,12 +82,12 @@ function domainWarpedFbm(s, u, scale = 0.045) {
  *  4: Cliffside Gorge -> Moss Creek (2), Boulder Barrens (3), Sunset Ridge (1)
  */
 const BIOME_TRANSITIONS = {
-  0: [5, 1, 2],    // Dense Spruce Forest opens into Sunlit Meadow, Sunset Ridge, or Moss Creek
-  1: [3, 5, 4],    // Sunset Ridge flows into Boulder Barrens, Sunlit Meadow, or Cliffside Gorge
-  2: [5, 0, 4],    // Moss Creek opens into Sunlit Meadow, Spruce Forest, or Cliffside Gorge
+  0: [5, 5, 1, 2], // Dense Spruce Forest frequently releases into Sunlit Meadow
+  1: [5, 3, 4],    // Sunset Ridge flows into Sunlit Meadow, Boulder Barrens, or Cliffside Gorge
+  2: [5, 5, 0, 4], // Moss Creek opens into Sunlit Meadow, Spruce Forest, or Cliffside Gorge
   3: [4, 1],       // Boulder Barrens leads into Cliffside Gorge or Sunset Ridge
-  4: [5, 2, 3],    // Narrow Cliffside Gorge releases into wide Sunlit Meadow, Moss Creek, or Barrens
-  5: [0, 1, 2],    // Sunlit Meadow gently re-enters Spruce Forest, Sunset Ridge, or Moss Creek
+  4: [5, 5, 2, 3], // Narrow Cliffside Gorge frequently releases into wide Sunlit Meadow
+  5: [0, 1, 2, 3], // Sunlit Meadow transitions back into Forest, Ridge, Creek, or Barrens
 };
 
 // Opening 6-zone arc: Forest -> immediate release into Sunlit Meadow -> Ridge -> Barrens -> Gorge -> Creek
@@ -131,19 +131,32 @@ export class TrailSpline {
         const prevBiome = this.biomeSegments[segIdx - 1].biome;
         const prevPrevBiome = segIdx >= 2 ? this.biomeSegments[segIdx - 2].biome : -1;
         const candidates = BIOME_TRANSITIONS[prevBiome] || [0, 1, 2];
-        // Prefer not immediately bouncing back to prevPrevBiome for richer variety
-        const filtered = candidates.filter((b) => b !== prevPrevBiome);
-        const pool = filtered.length > 0 ? filtered : candidates;
-        const pick = Math.floor(hash1Int(segIdx * 31 + 7) * pool.length);
-        biome = pool[pick];
+
+        // Drought guard: guarantee Sunlit Meadow appears at least once every 3 segments
+        let segsSinceMeadow = 0;
+        for (let k = segIdx - 1; k >= 0; k--) {
+          if (this.biomeSegments[k].biome === 5) break;
+          segsSinceMeadow++;
+        }
+
+        if (segsSinceMeadow >= 3 && candidates.includes(5)) {
+          biome = 5;
+        } else {
+          const filtered = candidates.filter((b) => b !== prevPrevBiome);
+          const pool = filtered.length > 0 ? filtered : candidates;
+          const pick = Math.floor(hash1Int(segIdx * 31 + 7) * pool.length);
+          biome = pool[pick];
+        }
       }
 
-      // Variable pacing: 185m..275m per zone (opening segments ~220m..245m for smooth tour)
+      // Variable pacing: give Sunlit Meadow a generous 240-300m stretch to enjoy the open vista
       const lenRand = hash1Int(segIdx * 53 + 19);
       const length =
-        segIdx < OPENING_BIOME_SEQUENCE.length
-          ? Math.round(215 + lenRand * 30)
-          : Math.round(180 + lenRand * 105);
+        biome === 5
+          ? Math.round(240 + lenRand * 60)
+          : segIdx < OPENING_BIOME_SEQUENCE.length
+            ? Math.round(210 + lenRand * 30)
+            : Math.round(180 + lenRand * 95);
       const endS = startS + length;
       const blendLen = Math.min(52, Math.round(length * 0.24));
 
@@ -186,6 +199,17 @@ export class TrailSpline {
           endS: cStart + 28,
         });
       }
+
+      // Rare (~22% chance) thrilling Rollercoaster Crest & Plunge set-piece on Ridge, Meadow, or Barrens
+      if ((biome === 1 || biome === 3 || biome === 5) && segIdx >= 1 && hash1Int(segIdx * 97 + 41) < 0.24) {
+        const rStart = startS + Math.round(length * 0.20);
+        this.setPieces.push({
+          type: 'rollercoaster',
+          biome,
+          startS: rStart,
+          endS: rStart + 132,
+        });
+      }
     }
   }
 
@@ -220,10 +244,28 @@ export class TrailSpline {
       const heading = THREE.MathUtils.clamp(prev.heading + dHeading, -maxHeading, maxHeading);
 
       const rawSlope =
-        Math.sin(nextS * 0.014 + 0.4) * 0.55 +
-        Math.cos(nextS * 0.036 + 2.1) * 0.35 +
-        Math.sin(nextS * 0.072) * 0.10;
-      const pitch = THREE.MathUtils.clamp(rawSlope * maxPitchRad, -maxPitchRad, maxPitchRad);
+        Math.sin(nextS * 0.017 + 0.4) * 0.52 +
+        Math.cos(nextS * 0.042 + 2.1) * 0.36 +
+        Math.sin(nextS * 0.082) * 0.18;
+      let pitch = THREE.MathUtils.clamp(rawSlope * maxPitchRad * 1.15, -maxPitchRad, maxPitchRad);
+
+      // Check for rare Rollercoaster Crest & Plunge set-piece (smooth steep +/-22 deg climb & swooping drop)
+      const sp = this.getSetPieceAt(nextS);
+      if (sp && sp.type === 'rollercoaster') {
+        const frac = (nextS - sp.startS) / Math.max(1, sp.endS - sp.startS);
+        const envelope = Math.sin(frac * Math.PI); // Smooth entry/exit envelope
+        // Climb steep -> crest -> swooping downhill plunge -> secondary rebound hill
+        const coasterWave = Math.sin(frac * Math.PI * 2.5);
+        const coasterMaxRad = THREE.MathUtils.degToRad(22);
+        pitch = THREE.MathUtils.clamp(
+          pitch * (1.0 - envelope * 0.65) + coasterWave * envelope * coasterMaxRad,
+          -coasterMaxRad,
+          coasterMaxRad
+        );
+      } else if (sp && (sp.type === 'creek_bridge' || sp.type === 'gorge_bridge')) {
+        // Keep wooden footbridges gently graded
+        pitch *= 0.25;
+      }
 
       const cosP = Math.cos(pitch);
       const dx = -Math.sin(heading) * cosP * this.segmentLength;

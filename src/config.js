@@ -6,7 +6,7 @@ export const CONFIG = {
     chunksBehind: 3,
     pathHalfWidth: 1.35,
     softGuideHalfWidth: 2.3,
-    maxPitchDeg: 10,
+    maxPitchDeg: 15,
     maxCurvature: 0.04,
   },
   BIOMES: {
