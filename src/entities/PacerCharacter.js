@@ -8,7 +8,7 @@ const TARGET_RUNNER_HEIGHT = 1.70;      // Matches 165-170cm WebXR player scale 
 /**
  * Companion runner backed by local pacer_runner.glb (seamless 2.0s in-place run subclip).
  * Captures the exact standing bind pose (skeleton.pose()) so pausing to beckon smoothly
- * grounds both feet on the trail with zero bone-rotation accumulation or spinning glitches.
+ * grounds both feet on the trail and animates a synced over-the-right-shoulder beckon.
  */
 export class PacerCharacter {
   constructor(scene) {
@@ -23,15 +23,14 @@ export class PacerCharacter {
     this.runAction = null;
     this.idleAction = null;
     this.hasSeparateIdle = false;
-    this.baseRunTimeScale = 1.12; // ~30% calmer natural running cadence
+    this.baseRunTimeScale = 1.12;
     this.bounds = { height: TARGET_RUNNER_HEIGHT, depth: 0.42, minY: 0 };
 
-    this.bones = {};
+    this.bones = { rightFingers: [] };
     this.skeletonBones = [];
-    this.bindPose = new Map(); // bone -> { pos: Vector3, quat: Quaternion }
+    this.bindPose = new Map();
     this._runTime = 0;
     this._wavePhase = 0;
-    this._stepPhase = 0;
     this._prevSin = 0;
     this._tmpQuat = new THREE.Quaternion();
     this._tmpEuler = new THREE.Euler();
@@ -61,7 +60,7 @@ export class PacerCharacter {
   }
 
   _captureBindPoseAndBones(root) {
-    this.bones = {};
+    this.bones = { rightFingers: [] };
     this.skeletonBones = [];
     this.bindPose.clear();
 
@@ -79,31 +78,41 @@ export class PacerCharacter {
         quat: obj.quaternion.clone(),
       });
 
-      const nl = obj.name.toLowerCase();
-      if (nl === 'body_lower' || nl.includes('spine1') || nl === 'spine') {
+      // Normalize bone name (Three.js GLTFLoader strips dots like "arm_upper.R" -> "arm_upperR")
+      const clean = obj.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      if (clean === 'bodylower' || clean.includes('spine1') || clean === 'spine') {
         if (!this.bones.spineLower) this.bones.spineLower = obj;
       }
-      if (nl === 'body_upper' || nl.includes('spine2') || nl.includes('chest')) {
+      if (clean === 'bodyupper' || clean.includes('spine2') || clean.includes('chest')) {
         this.bones.spineUpper = obj;
       }
-      if (nl === 'neck' || nl.includes('neck')) {
+      if (clean === 'neck' || clean.includes('neck')) {
         this.bones.neck = obj;
       }
-      if (nl === 'head' || (nl.includes('head') && !nl.includes('002') && !nl.includes('end'))) {
+      if (clean === 'head' || (clean.includes('head') && !clean.includes('002') && !clean.includes('end'))) {
         this.bones.head = obj;
       }
 
-      // Left arm & hand (over-the-shoulder waving arm)
-      if (nl === 'shoulder.l' || nl.includes('leftshoulder')) this.bones.leftShoulder = obj;
-      if (nl === 'arm_upper.l' || nl.includes('leftarm')) this.bones.leftArm = obj;
-      if (nl === 'arm_lower.l' || nl.includes('leftforearm')) this.bones.leftForeArm = obj;
-      if (nl === 'hand.l' || nl.includes('lefthand')) this.bones.leftHand = obj;
+      // Right arm & hand (outstretched palm-up 40-deg elbow + 30-deg wrist beckoning gesture)
+      if (clean === 'shoulderr' || clean.includes('rightshoulder')) this.bones.rightShoulder = obj;
+      if (clean === 'armupperr' || (clean.includes('rightarm') && !clean.includes('fore'))) this.bones.rightArm = obj;
+      if (clean === 'armlowerr' || clean.includes('rightforearm')) this.bones.rightForeArm = obj;
+      if (clean === 'handr' || clean === 'mixamorigrighthand' || clean === 'righthand') this.bones.rightHand = obj;
 
-      // Right arm & hand (palm-up 40-deg elbow-bending beckoning gesture)
-      if (nl === 'shoulder.r' || nl.includes('rightshoulder')) this.bones.rightShoulder = obj;
-      if (nl === 'arm_upper.r' || nl.includes('rightarm')) this.bones.rightArm = obj;
-      if (nl === 'arm_lower.r' || nl.includes('rightforearm')) this.bones.rightForeArm = obj;
-      if (nl === 'hand.r' || nl.includes('righthand')) this.bones.rightHand = obj;
+      // Four non-thumb right fingers (supported automatically when custom GLB has finger bones)
+      const isRightSide = clean.endsWith('r') || clean.includes('right');
+      const isFourFinger =
+        clean.includes('index') || clean.includes('middle') || clean.includes('ring') || clean.includes('pinky');
+      if (isRightSide && isFourFinger && !clean.includes('thumb')) {
+        this.bones.rightFingers.push(obj);
+      }
+
+      // Left arm (relaxed naturally beside hip while beckoning)
+      if (clean === 'shoulderl' || clean.includes('leftshoulder')) this.bones.leftShoulder = obj;
+      if (clean === 'armupperl' || (clean.includes('leftarm') && !clean.includes('fore'))) this.bones.leftArm = obj;
+      if (clean === 'armlowerl' || clean.includes('leftforearm')) this.bones.leftForeArm = obj;
+      if (clean === 'handl' || clean === 'mixamoriglefthand' || clean === 'lefthand') this.bones.leftHand = obj;
     });
   }
 
@@ -141,7 +150,7 @@ export class PacerCharacter {
       const scale = TARGET_RUNNER_HEIGHT / DEFAULT_MODEL_RAW_HEIGHT;
       model.scale.setScalar(scale);
       model.rotation.set(0, Math.PI, 0); // Model faces +Z; flip to -Z forward
-      model.position.set(0, 0.02 * scale, 0); // Shoes sit cleanly on top of the trail surface
+      model.position.set(0, 0.02 * scale, 0);
 
       if (this._fallback) {
         this.pivotGroup.remove(this._fallback);
@@ -252,12 +261,12 @@ export class PacerCharacter {
       bankAngle = 0,
     } = animState;
 
-    // Half-body three-quarter turn (~38 deg) over right shoulder; hips stay poised along the trail
-    this.pivotGroup.rotation.y = turnBlend * 0.66;
+    // Negative Y rotates clockwise: brings RIGHT shoulder & right arm back toward player (+Z)
+    this.pivotGroup.rotation.y = -turnBlend * 0.66;
     this.pivotGroup.rotation.z = bankAngle * (1 - turnBlend);
     this.pivotGroup.rotation.x = -slopePitch * 0.35 * (1 - turnBlend);
 
-    this._wavePhase += dt * 2.5; // Slow, warm, natural waving rhythm
+    this._wavePhase += dt * 2.6; // Warm, natural beckoning cadence
 
     const s = Math.sin(this._runTime * Math.PI);
     let stepTriggered = false;
@@ -274,7 +283,7 @@ export class PacerCharacter {
     this._prevSin = s;
 
     if (this.mixer) {
-      // 1. Always restore every bone to clean bind pose FIRST so zero previous-frame delta can EVER accumulate!
+      // 1. Always restore every bone to clean bind pose FIRST so zero previous-frame delta can accumulate
       for (let i = 0; i < this.skeletonBones.length; i++) {
         const bone = this.skeletonBones[i];
         const bp = this.bindPose.get(bone);
@@ -284,7 +293,7 @@ export class PacerCharacter {
         }
       }
 
-      // 2. Evaluate running animation cleanly when moving (or blending out of run)
+      // 2. Evaluate running animation cleanly when moving
       const strideSpeed = THREE.MathUtils.clamp((speed / 5.2) * this.baseRunTimeScale, 0.0, 1.38);
       if (this.hasSeparateIdle) {
         if (this.runAction) this.runAction.setEffectiveWeight(1.0 - waveBlend);
@@ -298,7 +307,6 @@ export class PacerCharacter {
         }
 
         // 3. Smoothly blend ALL bones from mid-stride run into the grounded 2-foot standing bindPose
-        //    so both shoes plant firmly on the ground when stopping to beckon!
         if (waveBlend > 0.001) {
           for (let i = 0; i < this.skeletonBones.length; i++) {
             const bone = this.skeletonBones[i];
@@ -311,58 +319,66 @@ export class PacerCharacter {
         }
       }
 
-      // 4. Apply over-the-shoulder half-turn + palm-up 40-deg right elbow beckon + slow synced head nod
+      // 4. Over-the-right-shoulder half-turn + direct eye-contact (+30 deg) + 1:1 synced head nod
+      //    with right elbow (40 deg), wrist (30 deg), and 4 non-thumb fingers (30 deg) curling inward
       if (waveBlend > 0.01) {
         const w = waveBlend;
-        const wave01 = 0.5 + 0.5 * Math.sin(this._wavePhase);         // 0..1 smooth beckoning cycle
-        const wrist01 = 0.5 + 0.5 * Math.sin(this._wavePhase - 0.55);  // Delayed soft wrist curl
-        const headNod = Math.sin(this._wavePhase * 0.5);               // Slow welcoming head nod
+        // Unified beckon beat: head nods down (2x faster than before) at the exact moment elbow/wrist/fingers curl in
+        const beckon01 = 0.5 + 0.5 * Math.sin(this._wavePhase);
 
-        // Upper torso twists back over right shoulder (half-turn contrapposto)
-        this._applyLocalDeltaRotation(this.bones.spineLower, 0.04 * w, 0.26 * w, 0.03 * w);
-        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.07 * w, 0.40 * w, 0.04 * w);
+        // Upper torso twists clockwise (-Y) over right shoulder
+        this._applyLocalDeltaRotation(this.bones.spineLower, 0.04 * w, -0.24 * w, -0.03 * w);
+        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.06 * w, -0.36 * w, -0.04 * w);
 
-        // Neck & head look back over right shoulder, slightly bowed & nodding gently in rhythm
+        // Neck & head turn an extra +30 deg toward player so gaze clearly meets the runner,
+        // nodding gently downward on the exact same beat as the inward hand beckon
         this._applyLocalDeltaRotation(
           this.bones.neck,
-          (0.10 + headNod * 0.05) * w,
-          0.28 * w,
-          (-0.04 - (wave01 - 0.5) * 0.06) * w
+          (0.08 + beckon01 * 0.09) * w,
+          -0.44 * w,
+          (0.03 + (beckon01 - 0.5) * 0.05) * w
         );
         this._applyLocalDeltaRotation(
           this.bones.head,
-          (0.14 + headNod * 0.08) * w,
-          0.26 * w,
-          (-0.05 - (wave01 - 0.5) * 0.08) * w
+          (0.10 + beckon01 * 0.14) * w,
+          -0.52 * w,
+          (0.04 + (beckon01 - 0.5) * 0.06) * w
         );
 
-        // Right arm extended gently back toward the runner, palm turned upward toward the sky,
-        // with elbow bending inward across a natural 40-degree (~0.70 rad) "come here" range
-        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.0, 0.14 * w, 0.08 * w);
+        // Right arm reaches back toward the runner, palm turned upward toward the sky
+        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.0, -0.14 * w, -0.08 * w);
         this._applyLocalDeltaRotation(
           this.bones.rightArm,
-          (-0.34 - wave01 * 0.12) * w,
-          0.42 * w,
-          (-0.22 + wave01 * 0.08) * w
+          (-0.34 - beckon01 * 0.10) * w,
+          -0.40 * w,
+          (-0.20 + beckon01 * 0.08) * w
         );
-        // Elbow supinated (palm up: +Y ~0.88 rad) + 40-deg inward bend (-X from -0.45 to -1.15 rad)
-        const elbowBendRad = 0.45 + wave01 * 0.70;
+        // Right elbow supinated (palm up) + 40-deg (0.70 rad) inward bend synced with head nod
+        const elbowBendRad = 0.42 + beckon01 * 0.70;
         this._applyLocalDeltaRotation(
           this.bones.rightForeArm,
           -elbowBendRad * w,
           0.88 * w,
           0.0
         );
-        // Right palm faces upward (+Y) and curls softly inward on the beckon
+        // Right wrist curls inward by 30 deg (0.52 rad) on the exact same beat
+        const wristBendRad = 0.10 + beckon01 * 0.52;
         this._applyLocalDeltaRotation(
           this.bones.rightHand,
-          (-0.14 - wrist01 * 0.34) * w,
+          -wristBendRad * w,
           0.42 * w,
           0.0
         );
+        // Four non-thumb fingers bend 30 deg (0.52 rad) inward in sync (when present on custom rigs)
+        if (this.bones.rightFingers && this.bones.rightFingers.length > 0) {
+          const fingerBend = beckon01 * 0.52 * w;
+          for (let f = 0; f < this.bones.rightFingers.length; f++) {
+            this._applyLocalDeltaRotation(this.bones.rightFingers[f], -fingerBend, 0.0, 0.0);
+          }
+        }
 
         // Left arm relaxes naturally down beside her left hip
-        this._applyLocalDeltaRotation(this.bones.leftArm, 0.12 * w, -0.06 * w, 0.34 * w);
+        this._applyLocalDeltaRotation(this.bones.leftArm, 0.12 * w, 0.06 * w, 0.34 * w);
         this._applyLocalDeltaRotation(this.bones.leftForeArm, -0.18 * w, 0.0, 0.0);
       }
     } else if (this._fallback) {
