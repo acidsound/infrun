@@ -128,10 +128,10 @@ export function createPBRMaterials(envMap) {
         #ifdef USE_COLOR
           vec3 mossLinear = pow(texture2D(uMossMap, vMapUv).rgb, vec3(2.2));
 
-          // Organic meandering dirt-to-grass boundary (breaks ruler-straight path edges)
-          float edgeNoise = (macroNoise(vMacroWorldPos.xz * 0.55) - 0.5) * 0.34
-                          + (macroNoise(vMacroWorldPos.xz * 1.85 + vec2(7.1, -3.4)) - 0.5) * 0.16;
-          float mossBlend = smoothstep(0.18, 0.78, clamp(vColor.g + edgeNoise, 0.0, 1.0));
+          // Crisp yet organic dirt-to-grass boundary so the narrow trail reads clearly 100m+ ahead
+          float edgeNoise = (macroNoise(vMacroWorldPos.xz * 0.55) - 0.5) * 0.18
+                          + (macroNoise(vMacroWorldPos.xz * 1.85 + vec2(7.1, -3.4)) - 0.5) * 0.09;
+          float mossBlend = smoothstep(0.24, 0.72, clamp(vColor.g + edgeNoise, 0.0, 1.0));
           float trailMask = 1.0 - mossBlend;
 
           // Longitudinal worn runner tracks + tactile gravel pebbles & soil patches along the path
@@ -159,13 +159,14 @@ export function createPBRMaterials(envMap) {
           wornTrail = mix(wornTrail, wornTrail * vec3(1.32, 1.28, 1.22), pebbleSpeck * 0.45);
           wornTrail *= (1.0 - footprints * 0.14);
 
-          // Shift dark forest moss to lush sunlit alpine meadow green & warm sandy footpath in Sunlit Meadow
+          // Strong Value Contrast (Happy Run style): bright warm sandy-ochre footpath vs deeper golden-olive forest floor
+          vec3 goldenForestFloor = mossLinear * vec3(0.92, 0.82, 0.56);
           vec3 freshMeadowGreen = mossLinear * vec3(1.22, 1.56, 0.90) + vec3(0.05, 0.12, 0.02);
-          vec3 groundFoliageCol = mix(mossLinear, freshMeadowGreen, uMeadowWeight);
-          wornTrail = mix(wornTrail, groundFoliageCol * 0.88, centerSpine);
+          vec3 groundFoliageCol = mix(goldenForestFloor, freshMeadowGreen, uMeadowWeight);
 
-          vec3 meadowTrail = mix(wornTrail, wornTrail * vec3(1.22, 1.14, 0.96) + vec3(0.03, 0.02, 0.005), uMeadowWeight * 0.72);
-          diffuseColor.rgb = mix(meadowTrail, groundFoliageCol, mossBlend);
+          vec3 brightSandTrail = wornTrail * vec3(1.48, 1.32, 1.04) + vec3(0.055, 0.038, 0.016);
+          brightSandTrail = mix(brightSandTrail, groundFoliageCol * 0.92, centerSpine * 0.45);
+          diffuseColor.rgb = mix(brightSandTrail, groundFoliageCol, mossBlend);
 
           // World-space macro variation (breaks UV tiling with natural soil moisture & sunlit patches)
           float mLarge = macroNoise(vMacroWorldPos.xz * 0.065);
@@ -181,7 +182,7 @@ export function createPBRMaterials(envMap) {
         `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_organic_v7';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_leading_line_v8';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,

@@ -121,8 +121,9 @@ function transferSphericalNormals(geo, centerY, scaleY = 1.0, blend = 0.78) {
 
 function buildSpruceArchetype(variant) {
   const rand = createPRNG(variant * 911 + 42);
-  const heights = [17.2, 15.0, 15.8];
-  const baseRadii = [0.32, 0.27, 0.40];
+  // 0 & 1: Tall clean-trunk Ponderosa/Scots pines (open eye-level sightlines); 2: slender alpine spruce
+  const heights = [21.5, 19.5, 15.8];
+  const baseRadii = [0.36, 0.31, 0.34];
   const leans = [
     [0.24, -0.14],
     [0.95, 0.35],
@@ -169,9 +170,10 @@ function buildSpruceArchetype(variant) {
   }
 
   const canopyParts = [];
-  const startFrac = variant === 1 ? 0.30 : variant === 2 ? 0.13 : 0.17;
-  const tiers = variant === 0 ? 11 : variant === 1 ? 9 : 10;
-  const maxWidth = variant === 0 ? 2.95 : variant === 1 ? 2.65 : 3.65;
+  // High-canopy Ponderosa pines (variants 0 & 1) start foliage at 54-62% height for open sunlit trunk corridors
+  const startFrac = variant === 0 ? 0.54 : variant === 1 ? 0.62 : 0.16;
+  const tiers = variant === 0 ? 7 : variant === 1 ? 6 : 10;
+  const maxWidth = variant === 0 ? 3.25 : variant === 1 ? 2.90 : 2.75;
 
   for (let ti = 0; ti < tiers; ti++) {
     const frac = ti / (tiers - 1);
@@ -401,10 +403,24 @@ const BROADLEAF_TINTS = [
 ];
 
 const TRUNK_TINTS = [
-  new THREE.Color('#b8b0a6'),
-  new THREE.Color('#9e958a'),
-  new THREE.Color('#c4b7a8'),
-  new THREE.Color('#a8a293'),
+  new THREE.Color('#ca8a64'), // Sunlit warm ponderosa red-bark
+  new THREE.Color('#b87854'), // Rich cedar russet
+  new THREE.Color('#d4956e'), // Golden-hour amber bark
+  new THREE.Color('#a66e4e'), // Deep warm pine bark
+];
+
+// Happy Run style golden-amber forest undergrowth & occasional vivid crimson heather patches
+const FOREST_GOLDEN_TINTS = [
+  new THREE.Color('#b88b44'),
+  new THREE.Color('#a87e3c'),
+  new THREE.Color('#c69a4e'),
+  new THREE.Color('#9c783a'),
+];
+
+const CRIMSON_HEATHER_TINTS = [
+  new THREE.Color('#b03628'),
+  new THREE.Color('#c24230'),
+  new THREE.Color('#982e22'),
 ];
 
 const UNDERSTORY_TINTS = [
@@ -537,7 +553,7 @@ export class FoliageManager {
         } else if (w.z > 0.45) {
           vIdx = r < 0.45 ? 2 : r < 0.80 ? 0 : 1;
         } else {
-          vIdx = r < 0.44 ? 0 : r < 0.78 ? 2 : 1;
+          vIdx = r < 0.46 ? 0 : r < 0.78 ? 1 : 2;
         }
       }
       if (nSpruce[vIdx] >= CAPS.sprucePerVariant) {
@@ -682,8 +698,8 @@ export class FoliageManager {
       if (!addTree(s, u, w, sc)) break;
       placedTrees.push({ s, u, side, sc });
 
-      // Ecological clustering around mature forest/creek trunks (skip in open Meadow & Barrens)
-      if (wMeadow < 0.35 && wBarrens < 0.35) {
+      // Ecological clustering around creek trunks only; Spruce Forest keeps natural bare pine-needle clearings under tall pines
+      if (w.z > 0.35 && wMeadow < 0.35 && wBarrens < 0.35) {
         const clusterRadius = 1.4 + rand() * 2.2;
         for (let c = 0; c < 2; c++) {
           const cAng = rand() * Math.PI * 2;
@@ -723,6 +739,23 @@ export class FoliageManager {
       const u = side * (1.32 + Math.pow(rand(), wMeadow > 0.3 ? 1.15 : 1.35) * maxSpread);
       if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
 
+      // Pine-Needle Clearing rule: keep immediate 1.9m radius around mature forest trunks clear of grass
+      if (w.x > 0.35) {
+        let nearTrunk = false;
+        for (let t = 0; t < placedTrees.length; t++) {
+          const ds = s - placedTrees[t].s;
+          const du = u - placedTrees[t].u;
+          if (ds * ds + du * du < 3.6) {
+            nearTrunk = true;
+            break;
+          }
+        }
+        if (nearTrunk) continue;
+        // Patch-driven undergrowth sweep (groups low golden brush into broad organic carpets)
+        const patchVal = Math.sin(s * 0.065 + u * 0.09) + Math.cos(s * 0.041 - u * 0.07);
+        if (patchVal < -0.35) continue;
+      }
+
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
       dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
@@ -735,7 +768,7 @@ export class FoliageManager {
 
       slot.shortTurf.setMatrixAt(nShortTurf, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.08) * 0.5 + 0.5);
-      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : (w.x + w.y > 0.35 ? FOREST_GOLDEN_TINTS : GRASS_TINTS);
       tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
       slot.shortTurf.setColorAt(nShortTurf, tmpColor);
       nShortTurf++;
@@ -770,15 +803,29 @@ export class FoliageManager {
 
       slot.grass.setMatrixAt(nGrass, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.09) * 0.5 + 0.5);
-      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : (w.x + w.y > 0.35 ? FOREST_GOLDEN_TINTS : GRASS_TINTS);
       tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
       slot.grass.setColorAt(nGrass, tmpColor);
       nGrass++;
 
       if (wMeadow < 0.35 && rand() < (w.x * 0.14 + w.z * 0.18)) {
         addFern(s, u, frame, w, 0.90);
-      } else if (wMeadow < 0.35 && rand() < (w.x * 0.12 + w.y * 0.16)) {
-        addShrub(s, u, frame, w, 0.90);
+      } else if (wMeadow < 0.35 && rand() < (w.x * 0.14 + w.y * 0.18)) {
+        // Broad organic golden-brush & occasional crimson heather shrub patches
+        const crimsonMask = Math.sin(s * 0.052 - u * 0.08 + 1.2);
+        const sIdx = rand() < 0.52 ? 0 : 1;
+        if (nShrub[sIdx] < CAPS.shrubPerVariant && !(w.z > 0.25 && u > 2.8 && u < 16.5)) {
+          const sy = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
+          dummy.position.set(frame.position.x + frame.right.x * u, sy - 0.06, frame.position.z + frame.right.z * u);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          dummy.scale.setScalar((0.68 + rand() * 0.65) * 0.88);
+          dummy.updateMatrix();
+          const idx = nShrub[sIdx]++;
+          shrubs[sIdx].setMatrixAt(idx, dummy.matrix);
+          const sPal = crimsonMask > 0.72 ? CRIMSON_HEATHER_TINTS : FOREST_GOLDEN_TINTS;
+          tmpColor.copy(sPal[Math.floor(rand() * sPal.length)]).multiplyScalar(0.88 + rand() * 0.22);
+          shrubs[sIdx].setColorAt(idx, tmpColor);
+        }
       }
     }
 

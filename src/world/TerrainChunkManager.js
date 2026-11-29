@@ -173,14 +173,14 @@ export class TerrainChunkManager {
         let gMask = 1;
         let bMask = 0;
 
-        if (!frame.isBridge && absU <= 1.42) {
-          const edge = THREE.MathUtils.clamp((absU - 1.02) / 0.4, 0, 1);
+        if (!frame.isBridge && absU <= 1.12) {
+          const edge = THREE.MathUtils.clamp((absU - 0.76) / 0.36, 0, 1);
           rMask = 1 - edge;
           gMask = edge;
         }
 
-        if (!frame.isBridge && absU >= 1.05 && absU <= 1.55) {
-          bMask = 0.38 * Math.sin(((absU - 1.05) / 0.5) * Math.PI);
+        if (!frame.isBridge && absU >= 0.85 && absU <= 1.28) {
+          bMask = 0.28 * Math.sin(((absU - 0.85) / 0.43) * Math.PI);
         }
 
         // Moss Creek banks

@@ -408,11 +408,11 @@ export class TrailSpline {
     const absU = Math.abs(lateralU);
     const pathHalf = 1.15;
 
-    // Single-track carved earth trough with worn twin foot-track camber
+    // Subtle natural single-track footpath flush with the surrounding rolling terrain (no artificial trench)
     if (absU <= pathHalf) {
       const normU = absU / pathHalf;
-      const trough = -0.15 * (1.0 - normU * normU);
-      const micro = fbm2D(s * 0.45, lateralU * 0.9, 2) * 0.022;
+      const trough = -0.035 * (1.0 - normU * normU);
+      const micro = fbm2D(s * 0.45, lateralU * 0.9, 2) * 0.014;
       return trough + micro;
     }
 
@@ -429,7 +429,7 @@ export class TrailSpline {
     const lipBlend = smoothstep(1.12, 1.65, absU);
     const edgeBlend = smoothstep(1.15, 2.7, absU);
     const distOut = Math.max(0, absU - 1.45);
-    const lipUndulation = 0.16 + 0.05 * fbm2D(s * 0.12, lateralU * 0.35, 2);
+    const lipUndulation = 0.022 + 0.015 * fbm2D(s * 0.12, lateralU * 0.35, 2);
     const lipLift = lipUndulation * lipBlend;
 
     const warpedFbm = domainWarpedFbm(s, lateralU, 0.042);
@@ -440,11 +440,11 @@ export class TrailSpline {
     const setPiece = this.getSetPieceAt(s);
     const isBridge = setPiece !== null && (setPiece.type === 'creek_bridge' || setPiece.type === 'gorge_bridge');
 
-    // 0. Spruce Forest — eroded mossy embankments & subtle forest floor mounds
-    const forestBase = Math.min(0.28 + distOut * 0.155, 4.4);
+    // 0. Spruce Forest — broad, open rolling alpine woodland hills (no narrow enclosing banks)
+    const farHill = smoothstep(5.5, 28.0, distOut) * 3.8;
     const forestBank =
       lipLift +
-      (forestBase + warpedFbm * (0.85 + reliefScale * 1.45) + detailFbm * 0.26) * edgeBlend;
+      (farHill + warpedFbm * (0.55 + reliefScale * 2.1) + detailFbm * 0.18) * edgeBlend;
 
     // 1. Sunset Ridge — dramatic misty valley drop-off on left, stratified ridged hill on right
     let ridgeOffset = lipLift;

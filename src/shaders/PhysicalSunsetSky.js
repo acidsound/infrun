@@ -74,9 +74,9 @@ export class PhysicalSunsetSky {
           float sunCos = max(dot(dir, sunDir), 0.0);
 
           // Balanced photographic golden-hour sky, lifting to bright airy late-afternoon blue in Sunlit Meadow
-          vec3 zenithCol = mix(vec3(0.045, 0.16, 0.42), vec3(0.10, 0.30, 0.62), uMeadowWeight);
-          vec3 midCol    = mix(vec3(0.18, 0.22, 0.34), vec3(0.32, 0.46, 0.64), uMeadowWeight);
-          vec3 horizCol  = mix(vec3(0.48, 0.27, 0.14), vec3(0.68, 0.56, 0.40), uMeadowWeight);
+          vec3 zenithCol = mix(vec3(0.025, 0.22, 0.48), vec3(0.08, 0.34, 0.66), uMeadowWeight);
+          vec3 midCol    = mix(vec3(0.14, 0.28, 0.42), vec3(0.30, 0.50, 0.68), uMeadowWeight);
+          vec3 horizCol  = mix(vec3(0.58, 0.30, 0.13), vec3(0.70, 0.58, 0.42), uMeadowWeight);
 
           vec3 sky = mix(horizCol, midCol, smoothstep(0.0, 0.17, h));
           sky = mix(sky, zenithCol, smoothstep(0.14, 0.46, h));
@@ -101,7 +101,7 @@ export class PhysicalSunsetSky {
             float cloudMask = clamp(lowBand + highWisp * (1.0 - lowBand * 0.6), 0.0, 0.76);
 
             vec3 cloudBelly = vec3(0.13, 0.16, 0.24);
-            vec3 cloudRim = mix(vec3(0.64, 0.38, 0.22), vec3(0.84, 0.56, 0.30), pow(sunCos, 2.0));
+            vec3 cloudRim = mix(vec3(0.82, 0.72, 0.62), vec3(0.96, 0.76, 0.50), pow(sunCos, 1.8));
             float rimWeight = smoothstep(0.42, 0.76, n1);
             vec3 cloudCol = mix(cloudRim, cloudBelly, rimWeight * 0.78);
 
