@@ -9,6 +9,7 @@ import { TerrainChunkManager } from './world/TerrainChunkManager.js';
 import { FoliageManager } from './world/FoliageManager.js';
 import { LandmarksManager } from './world/LandmarksManager.js';
 import { MigratoryBirds } from './world/MigratoryBirds.js';
+import { VistaRidgeLayer } from './world/VistaRidgeLayer.js';
 import { PacerCharacter } from './entities/PacerCharacter.js';
 import { PacerAI } from './entities/PacerAI.js';
 import { LocomotionController } from './xr/LocomotionController.js';
@@ -119,6 +120,7 @@ const terrainManager = new TerrainChunkManager(scene, trailSpline, materials, {
 
 const atmosphereParticles = new AtmosphereParticles(scene);
 const migratoryBirds = new MigratoryBirds(scene);
+const vistaRidges = new VistaRidgeLayer(scene);
 const soundscape = new SoundscapeEngine();
 
 const pacerCharacter = new PacerCharacter(scene);
@@ -521,6 +523,7 @@ renderer.setAnimationLoop(() => {
 
   camera.getWorldPosition(cameraWorldPos);
   physicalSky.update(cameraWorldPos);
+  vistaRidges.update(cameraWorldPos);
 
   const speedKmh = locoState.speed * 3.6;
   const zoneName = getDominantZoneName(locoState.biomeWeights);

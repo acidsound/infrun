@@ -58,6 +58,8 @@ infrun/
 ├── og-image.jpg                      # 1200x630 Open Graph / X 링크 미리보기 썸네일
 ├── README.md                         # 프로젝트 소개 및 빠른 사용 가이드
 ├── HANDOVER.md                       # 기술 인수인계 문서 (현재 파일)
+├── docs/
+│   └── ENVIRONMENT_ART_UPGRADE.md    # 3D 환경 아트 용어·기법 매핑 및 프롬프트 가이드
 ├── .agent/
 │   └── PROJECT_CONTEXT.md            # AI 세션 시작 시 자동 로드되는 핵심 컨텍스트
 └── src/

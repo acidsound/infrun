@@ -55,7 +55,8 @@ function injectFoliageBacklightAndWind(material, { windAmp = 0.08, sssStrength =
 }
 
 /**
- * Gritty, matte, natural PBR materials with crisp trail-vs-moss ground separation.
+ * Gritty, matte, natural PBR materials with crisp trail-vs-moss ground separation
+ * and world-space macro albedo variation to break UV tiling repetition.
  */
 export function createPBRMaterials(envMap) {
   const tex = createPBRTextureSet();
@@ -75,9 +76,39 @@ export function createPBRMaterials(envMap) {
   terrain.onBeforeCompile = (shader) => {
     shader.uniforms.uMossMap = { value: tex.mossFloor.map };
 
+    shader.vertexShader =
+      `
+      varying vec3 vMacroWorldPos;
+      ` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        vMacroWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        `
+      );
+
     shader.fragmentShader =
       `
       uniform sampler2D uMossMap;
+      varying vec3 vMacroWorldPos;
+
+      float macroHash(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float macroNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(macroHash(i), macroHash(i + vec2(1.0, 0.0)), f.x),
+          mix(macroHash(i + vec2(0.0, 1.0)), macroHash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
       ` +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
@@ -109,13 +140,21 @@ export function createPBRMaterials(envMap) {
           wornTrail = mix(wornTrail, mossLinear * 0.85, centerSpine);
 
           diffuseColor.rgb = mix(wornTrail, mossLinear, mossBlend);
+
+          // World-space macro variation (breaks UV tiling with natural soil moisture & lichen patches)
+          float mLarge = macroNoise(vMacroWorldPos.xz * 0.065);
+          float mMed = macroNoise(vMacroWorldPos.xz * 0.21 + vec2(17.3, -9.1));
+          float macroShade = mix(0.82, 1.16, mLarge * 0.65 + mMed * 0.35);
+          vec3 macroTint = mix(vec3(0.92, 0.96, 0.88), vec3(1.08, 1.00, 0.90), mLarge);
+          diffuseColor.rgb *= macroShade * macroTint;
+
           // Dark moisture crease along carved trail verge & rocky creek banks
           diffuseColor.rgb *= (1.0 - clamp(vColor.b * 0.42, 0.0, 0.45));
         #endif
         `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_decal_v4';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_macro_v5';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,
@@ -190,12 +229,54 @@ export function createPBRMaterials(envMap) {
   const rock = new THREE.MeshStandardMaterial({
     map: tex.mossyRock.map,
     normalMap: tex.mossyRock.normalMap,
-    normalScale: new THREE.Vector2(1.4, 1.4),
+    normalScale: new THREE.Vector2(1.5, 1.5),
     roughness: 0.94,
     metalness: 0.0,
     envMap,
     envMapIntensity: 0.34,
   });
+
+  // World-space top-moss & mineral strata variation on rocks (breaks tiling on mega outcrops)
+  rock.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      `
+      varying vec3 vRockWorldPos;
+      varying vec3 vRockWorldNormal;
+      ` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        vec4 rwp = modelMatrix * vec4(transformed, 1.0);
+        mat3 rnMat = mat3(modelMatrix);
+        #ifdef USE_INSTANCING
+          rwp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          rnMat = mat3(modelMatrix) * mat3(instanceMatrix);
+        #endif
+        vRockWorldPos = rwp.xyz;
+        vRockWorldNormal = normalize(rnMat * objectNormal);
+        `
+      );
+
+    shader.fragmentShader =
+      `
+      varying vec3 vRockWorldPos;
+      varying vec3 vRockWorldNormal;
+      ` +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+        #include <color_fragment>
+        // Subtle geological horizontal strata bands + upward-facing moss/lichen patina
+        float strata = sin(vRockWorldPos.y * 5.2 + vRockWorldPos.x * 0.7) * 0.5 + 0.5;
+        diffuseColor.rgb *= mix(0.86, 1.12, strata);
+        float upMoss = smoothstep(0.42, 0.85, vRockWorldNormal.y);
+        vec3 mossPatina = vec3(0.24, 0.30, 0.17);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossPatina, upMoss * 0.48);
+        `
+      );
+  };
+  rock.customProgramCacheKey = () => 'pbr_rock_strata_moss_v2';
 
   const woodBridge = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,

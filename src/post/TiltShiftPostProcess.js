@@ -2,10 +2,11 @@ import * as THREE from 'three';
 
 /**
  * Optimized single-pass post-processing:
- * 1. Fast 12-tap Depth-Aware Scheimpflug Tilt-Shift lens blur
- * 2. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
- * 3. Soft 6-tap Optical Highlight Bloom
- * 4. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
+ * 1. Depth-Aware Scheimpflug Tilt-Shift with Far-Field CoC Clamping (preserves distant mountain silhouettes)
+ * 2. Subtle Aerial Perspective Depth Haze (depth reads via atmosphere rather than heavy far blur)
+ * 3. Silhouette-safe 6-tap Optical Highlight Bloom
+ * 4. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
+ * 5. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
  */
 export class TiltShiftPostProcess {
   constructor(renderer, width, height) {
@@ -71,11 +72,17 @@ export class TiltShiftPostProcess {
           return (2.0 * uCameraNear * uCameraFar) / (uCameraFar + uCameraNear - z * (uCameraFar - uCameraNear));
         }
 
+        // Far-field CoC clamped Scheimpflug tilt-shift:
+        // keeps soft foreground/edge lens character without smearing distant ridges and treeline silhouettes.
         float computeCoC(float viewZ, vec2 uv) {
-          float tiltPlane = mix(5.5, 22.0, clamp((uv.y - 0.18) / 0.52, 0.0, 1.0));
+          float tiltPlane = mix(6.5, 28.0, clamp((uv.y - 0.16) / 0.56, 0.0, 1.0));
           float depthDiff = abs(viewZ - tiltPlane) / max(tiltPlane, 1.0);
-          float edgeTilt = smoothstep(0.18, 0.50, abs(uv.y - 0.44));
-          return clamp(depthDiff * 0.55 + edgeTilt * 0.42 - 0.10, 0.0, 1.0);
+          float edgeTilt = smoothstep(0.22, 0.52, abs(uv.y - 0.46));
+
+          float nearFactor = 1.0 - smoothstep(14.0, 42.0, viewZ);
+          float farCap = mix(0.28, 0.72, nearFactor);
+          float rawCoC = depthDiff * 0.42 + edgeTilt * 0.34 - 0.12;
+          return clamp(rawCoC, 0.0, farCap);
         }
 
         vec3 acesFilmic(vec3 x) {
@@ -96,14 +103,15 @@ export class TiltShiftPostProcess {
         void main() {
           float centerRawDepth = texture2D(tDepth, vUv).r;
           float centerDepth = linearizeDepth(centerRawDepth);
-          float centerCoC = computeCoC(centerDepth, vUv);
+          float isSky = step(0.9985, centerRawDepth);
+          float centerCoC = computeCoC(centerDepth, vUv) * (1.0 - isSky * 0.72);
 
-          // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh
+          // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh (clamped far radius preserves vista detail)
           vec3 accum = texture2D(tColor, vUv).rgb;
           float totalWeight = 1.0;
 
           if (centerCoC > 0.018) {
-            float maxRadius = centerCoC * 10.5;
+            float maxRadius = centerCoC * 7.8;
             const float GOLDEN_ANGLE = 2.39996323;
             for (int i = 1; i <= 12; i++) {
               float fi = float(i);
@@ -120,6 +128,16 @@ export class TiltShiftPostProcess {
             }
           }
           vec3 col = accum / totalWeight;
+
+          // 1b. Subtle Aerial Perspective Depth Haze (separates midground trees from distant ridges naturally)
+          if (isSky < 0.5) {
+            float aerialFactor = smoothstep(38.0, 260.0, centerDepth) * 0.26;
+            float sunAlign = exp(-length(vUv - uSunScreenPos) * 2.2) * uSunVisibility;
+            vec3 coolAir = vec3(0.44, 0.42, 0.45);
+            vec3 warmAir = vec3(0.76, 0.55, 0.36);
+            vec3 aerialCol = mix(coolAir, warmAir, clamp(0.45 + sunAlign * 0.55, 0.0, 1.0));
+            col = mix(col, aerialCol, aerialFactor);
+          }
 
           // 2. Silhouette-safe 6-Tap Optical Highlight Bloom (prevents bright sky from washing out dark foreground silhouettes)
           vec3 bloom = vec3(0.0);
@@ -152,7 +170,6 @@ export class TiltShiftPostProcess {
               decay *= 0.88;
             }
 
-            float isSky = step(0.9985, centerRawDepth);
             float airDepth = smoothstep(4.0, 36.0, centerDepth);
             float skyDamp = mix(airDepth, 0.06, isSky);
             float sunDist = length(vUv - uSunScreenPos);
@@ -163,8 +180,7 @@ export class TiltShiftPostProcess {
           }
 
           // 4. ACES Filmic tone mapping (slightly calmer sky exposure so blue sky & clouds stay rich)
-          float skyExpMask = step(0.9985, centerRawDepth);
-          float exposure = mix(1.04, 0.88, skyExpMask);
+          float exposure = mix(1.04, 0.88, isSky);
           col = acesFilmic(col * exposure);
           col = pow(col, vec3(1.0 / 2.2));
 

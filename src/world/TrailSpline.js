@@ -6,6 +6,71 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
+// Fast deterministic 2D value noise for domain-warped fBm & ridged multifractal relief
+function hash2(ix, iz) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise2D(x, z) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function fbm2D(x, z, octaves = 3) {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * (valueNoise2D(x * freq, z * freq) * 2.0 - 1.0);
+    norm += amp;
+    freq *= 2.04;
+    amp *= 0.48;
+  }
+  return sum / norm;
+}
+
+function ridgedNoise2D(x, z, octaves = 3) {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = 1.0 - Math.abs(valueNoise2D(x * freq, z * freq) * 2.0 - 1.0);
+    sum += amp * n * n;
+    norm += amp;
+    freq *= 2.12;
+    amp *= 0.46;
+  }
+  return sum / norm;
+}
+
+/**
+ * Domain-warped fBm: warps sample coordinates by low-frequency noise
+ * to produce eroded organic embankments rather than periodic sine waves.
+ */
+function domainWarpedFbm(s, u, scale = 0.045) {
+  const sx = s * scale;
+  const su = u * scale;
+  const wx = fbm2D(sx + 4.3, su - 2.1, 2) * 1.15;
+  const wu = fbm2D(sx - 7.9, su + 5.7, 2) * 1.15;
+  return fbm2D(sx + wx, su + wu, 3);
+}
+
 /**
  * Infinite C2-continuous 3D spline generator with arc-length parameterization,
  * uphill/downhill slopes, winding left/right curves, and 3-biome blending:
@@ -157,7 +222,8 @@ export class TrailSpline {
 
   /**
    * Deterministic lateral terrain height offset relative to spline centerline Y.
-   * Features a sunken single-track trail with organic mossy forest embankments.
+   * Uses domain-warped fBm and ridged multifractal noise outside the carved single-track trail
+   * to create natural eroded embankments, stratified ridge crests, and rocky creek beds.
    */
   getTerrainHeightOffset(s, lateralU, biomeWeights) {
     const absU = Math.abs(lateralU);
@@ -167,39 +233,51 @@ export class TrailSpline {
     if (absU <= pathHalf) {
       const normU = absU / pathHalf;
       const trough = -0.15 * (1.0 - normU * normU);
-      const micro = Math.sin(s * 1.4 + lateralU * 2.1) * 0.015;
+      const micro = fbm2D(s * 0.45, lateralU * 0.9, 2) * 0.022;
       return trough + micro;
     }
 
     // Crisp raised mossy/grassy verge lip flanking the single-track path
     const lipBlend = smoothstep(1.12, 1.65, absU);
-    const edgeBlend = smoothstep(1.15, 2.6, absU);
+    const edgeBlend = smoothstep(1.15, 2.7, absU);
     const distOut = Math.max(0, absU - 1.45);
-    const lipLift = 0.18 * lipBlend;
+    const lipUndulation = 0.16 + 0.05 * fbm2D(s * 0.12, lateralU * 0.35, 2);
+    const lipLift = lipUndulation * lipBlend;
 
-    // Zone 1: Spruce Forest — raised mossy embankments flanking the single-track trail
+    // Shared domain-warped organic relief + ridged alpine strata
+    const warpedFbm = domainWarpedFbm(s, lateralU, 0.042);
+    const detailFbm = fbm2D(s * 0.16, lateralU * 0.22, 2);
+    const ridged = ridgedNoise2D(s * 0.036 + 11.2, lateralU * 0.055 - 3.4, 3);
+    const reliefScale = Math.min(1.0, distOut / 12.0);
+
+    // Zone 1: Spruce Forest — eroded mossy embankments & subtle forest floor mounds
+    const forestBase = Math.min(0.28 + distOut * 0.155, 4.4);
     const forestBank =
       lipLift +
-      (Math.min(0.28 + distOut * 0.16, 4.0) +
-        Math.sin(s * 0.11 + lateralU * 0.42) * 0.40 +
-        Math.cos(s * 0.27 - lateralU * 0.65) * 0.14) *
-        edgeBlend;
+      (forestBase + warpedFbm * (0.85 + reliefScale * 1.45) + detailFbm * 0.26) * edgeBlend;
 
-    // Zone 2: Sunset Ridge — dramatic misty valley drop-off on left, sunlit grassy hill on right
+    // Zone 2: Sunset Ridge — dramatic misty valley drop-off on left, stratified ridged hill on right
     let ridgeOffset = lipLift;
     if (lateralU < -pathHalf) {
-      ridgeOffset += (-Math.min(distOut * 0.34, 12.0) + Math.sin(s * 0.05) * 0.65) * edgeBlend;
+      const drop = -Math.min(distOut * 0.36, 13.5);
+      // Subtle rocky terrace ledges descending into the valley
+      const strata = (ridged - 0.5) * (1.1 + reliefScale * 1.8);
+      ridgeOffset += (drop + warpedFbm * 1.15 + strata) * edgeBlend;
     } else {
-      ridgeOffset += (Math.min(0.22 + distOut * 0.24, 6.8) + Math.cos(s * 0.06 + lateralU * 0.25) * 0.55) * edgeBlend;
+      const climb = Math.min(0.24 + distOut * 0.26, 8.2);
+      const crest = ridged * (1.2 + reliefScale * 2.1);
+      ridgeOffset += (climb + warpedFbm * 0.95 + crest * 0.55 + detailFbm * 0.22) * edgeBlend;
     }
 
     // Zone 3: Moss Creek — sunken rocky stream channel on the right (+5..+16) or under bridge
+    const creekBase = Math.min(0.24 + distOut * 0.125, 3.4);
     let creekOffset =
       lipLift +
-      (Math.min(0.24 + distOut * 0.12, 3.0) + Math.sin(s * 0.08 + lateralU * 0.3) * 0.32) * edgeBlend;
+      (creekBase + warpedFbm * (0.72 + reliefScale * 1.1) + detailFbm * 0.22) * edgeBlend;
     if (lateralU > 2.8 && lateralU < 17.0) {
       const channel = Math.sin(((lateralU - 2.8) / 14.2) * Math.PI);
-      creekOffset -= channel * 1.75;
+      const bedRough = (ridged - 0.45) * 0.38;
+      creekOffset -= channel * (1.75 - bedRough);
     }
     if (this.isBridgeAt(s)) {
       const underBridge = 1.0 - smoothstep(1.6, 8.5, absU);
