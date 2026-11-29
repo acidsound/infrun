@@ -266,7 +266,7 @@ export class PacerCharacter {
     this.pivotGroup.rotation.z = bankAngle * (1 - turnBlend);
     this.pivotGroup.rotation.x = -slopePitch * 0.35 * (1 - turnBlend);
 
-    this._wavePhase += dt * 2.6; // Warm, natural beckoning cadence
+    this._wavePhase += dt * 5.2; // Crisp 2x beckoning cadence synced across arm, hand, and head
 
     const s = Math.sin(this._runTime * Math.PI);
     let stepTriggered = false;
@@ -345,13 +345,13 @@ export class PacerCharacter {
           (0.04 + (beckon01 - 0.5) * 0.06) * w
         );
 
-        // Right arm reaches back toward the runner, palm turned upward toward the sky
-        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.0, -0.14 * w, -0.08 * w);
+        // Right shoulder retracts +25 deg (-0.44 rad) back toward player and lifts arm to shoulder height
+        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.06 * w, -0.44 * w, 0.18 * w);
         this._applyLocalDeltaRotation(
           this.bones.rightArm,
-          (-0.34 - beckon01 * 0.10) * w,
-          -0.40 * w,
-          (-0.20 + beckon01 * 0.08) * w
+          (-0.42 - beckon01 * 0.12) * w,
+          -0.52 * w,
+          (0.62 + beckon01 * 0.08) * w
         );
         // Right elbow supinated (palm up) + 40-deg (0.70 rad) inward bend synced with head nod
         const elbowBendRad = 0.42 + beckon01 * 0.70;
