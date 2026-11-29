@@ -53,8 +53,8 @@ export class PacerAI {
     const aheadFrame = this.trailSpline.getFrameAt(Math.max(0, this.s + 6.0));
     const curveTightness = Math.abs(aheadFrame.curvature);
     const effectiveBeckonLead = THREE.MathUtils.clamp(
-      cfg.beckonLead / (1.0 + curveTightness * 22.0 + Math.max(0, aheadFrame.pitch) * 3.0),
-      15.5,
+      cfg.beckonLead / (1.0 + curveTightness * 18.0 + Math.max(0, aheadFrame.pitch) * 2.5),
+      7.8,
       cfg.beckonLead
     );
 

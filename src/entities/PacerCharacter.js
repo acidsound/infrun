@@ -99,10 +99,11 @@ export class PacerCharacter {
       if (nl === 'arm_lower.l' || nl.includes('leftforearm')) this.bones.leftForeArm = obj;
       if (nl === 'hand.l' || nl.includes('lefthand')) this.bones.leftHand = obj;
 
-      // Right arm (relaxed down at side while waving)
+      // Right arm & hand (palm-up 40-deg elbow-bending beckoning gesture)
       if (nl === 'shoulder.r' || nl.includes('rightshoulder')) this.bones.rightShoulder = obj;
       if (nl === 'arm_upper.r' || nl.includes('rightarm')) this.bones.rightArm = obj;
       if (nl === 'arm_lower.r' || nl.includes('rightforearm')) this.bones.rightForeArm = obj;
+      if (nl === 'hand.r' || nl.includes('righthand')) this.bones.rightHand = obj;
     });
   }
 
@@ -251,8 +252,8 @@ export class PacerCharacter {
       bankAngle = 0,
     } = animState;
 
-    // Half-body three-quarter turn (~38 deg) over left shoulder; hips stay poised along the trail
-    this.pivotGroup.rotation.y = -turnBlend * 0.66;
+    // Half-body three-quarter turn (~38 deg) over right shoulder; hips stay poised along the trail
+    this.pivotGroup.rotation.y = turnBlend * 0.66;
     this.pivotGroup.rotation.z = bankAngle * (1 - turnBlend);
     this.pivotGroup.rotation.x = -slopePitch * 0.35 * (1 - turnBlend);
 
@@ -310,55 +311,59 @@ export class PacerCharacter {
         }
       }
 
-      // 4. Apply over-the-shoulder half-turn + slow left-hand wave + gently nodding head ONCE per frame
+      // 4. Apply over-the-shoulder half-turn + palm-up 40-deg right elbow beckon + slow synced head nod
       if (waveBlend > 0.01) {
         const w = waveBlend;
-        const slowWave = Math.sin(this._wavePhase);          // Gentle waving sweep
-        const handFollow = Math.sin(this._wavePhase - 0.55); // Soft wrist follow-through
-        const headNod = Math.sin(this._wavePhase * 0.5);     // Slow welcoming head nod
+        const wave01 = 0.5 + 0.5 * Math.sin(this._wavePhase);         // 0..1 smooth beckoning cycle
+        const wrist01 = 0.5 + 0.5 * Math.sin(this._wavePhase - 0.55);  // Delayed soft wrist curl
+        const headNod = Math.sin(this._wavePhase * 0.5);               // Slow welcoming head nod
 
-        // Upper torso twists back over left shoulder (half-turn contrapposto)
-        this._applyLocalDeltaRotation(this.bones.spineLower, 0.04 * w, -0.26 * w, -0.03 * w);
-        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.07 * w, -0.40 * w, -0.04 * w);
+        // Upper torso twists back over right shoulder (half-turn contrapposto)
+        this._applyLocalDeltaRotation(this.bones.spineLower, 0.04 * w, 0.26 * w, 0.03 * w);
+        this._applyLocalDeltaRotation(this.bones.spineUpper, 0.07 * w, 0.40 * w, 0.04 * w);
 
-        // Neck & head look back over left shoulder, gently bowed & nodding slowly in sync with the wave
+        // Neck & head look back over right shoulder, slightly bowed & nodding gently in rhythm
         this._applyLocalDeltaRotation(
           this.bones.neck,
           (0.10 + headNod * 0.05) * w,
-          -0.28 * w,
-          (0.04 + slowWave * 0.04) * w
+          0.28 * w,
+          (-0.04 - (wave01 - 0.5) * 0.06) * w
         );
         this._applyLocalDeltaRotation(
           this.bones.head,
           (0.14 + headNod * 0.08) * w,
-          -0.26 * w,
-          (0.05 + slowWave * 0.06) * w
+          0.26 * w,
+          (-0.05 - (wave01 - 0.5) * 0.08) * w
         );
 
-        // Left arm lifts & reaches back in a slow, warm "come here" beckoning wave
-        this._applyLocalDeltaRotation(this.bones.leftShoulder, 0.0, -0.14 * w, -0.10 * w);
+        // Right arm extended gently back toward the runner, palm turned upward toward the sky,
+        // with elbow bending inward across a natural 40-degree (~0.70 rad) "come here" range
+        this._applyLocalDeltaRotation(this.bones.rightShoulder, 0.0, 0.14 * w, 0.08 * w);
         this._applyLocalDeltaRotation(
-          this.bones.leftArm,
-          (-0.48 + slowWave * 0.22) * w,
-          -0.32 * w,
-          (0.42 - slowWave * 0.14) * w
+          this.bones.rightArm,
+          (-0.34 - wave01 * 0.12) * w,
+          0.42 * w,
+          (-0.22 + wave01 * 0.08) * w
         );
+        // Elbow supinated (palm up: +Y ~0.88 rad) + 40-deg inward bend (-X from -0.45 to -1.15 rad)
+        const elbowBendRad = 0.45 + wave01 * 0.70;
         this._applyLocalDeltaRotation(
-          this.bones.leftForeArm,
-          (-0.55 - slowWave * 0.42) * w,
-          -0.10 * w,
+          this.bones.rightForeArm,
+          -elbowBendRad * w,
+          0.88 * w,
           0.0
         );
+        // Right palm faces upward (+Y) and curls softly inward on the beckon
         this._applyLocalDeltaRotation(
-          this.bones.leftHand,
-          (-0.18 - handFollow * 0.34) * w,
-          0.0,
+          this.bones.rightHand,
+          (-0.14 - wrist01 * 0.34) * w,
+          0.42 * w,
           0.0
         );
 
-        // Right arm relaxes naturally down beside her hip (softening the A-pose angle)
-        this._applyLocalDeltaRotation(this.bones.rightArm, 0.12 * w, 0.06 * w, -0.34 * w);
-        this._applyLocalDeltaRotation(this.bones.rightForeArm, -0.18 * w, 0.0, 0.0);
+        // Left arm relaxes naturally down beside her left hip
+        this._applyLocalDeltaRotation(this.bones.leftArm, 0.12 * w, -0.06 * w, 0.34 * w);
+        this._applyLocalDeltaRotation(this.bones.leftForeArm, -0.18 * w, 0.0, 0.0);
       }
     } else if (this._fallback) {
       this._fallback.position.y = Math.abs(s) * 0.045 * Math.min(1, speed / 4.5);
