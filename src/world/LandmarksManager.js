@@ -517,7 +517,8 @@ export class LandmarksManager {
       if (f.isBridge) continue;
       const wBarrens = f.biomeWeights.barrens || 0;
       const wGorge = f.biomeWeights.gorge || 0;
-      const chance = 0.45 + wBarrens * 0.52 + wGorge * 0.35;
+      const wMeadow = f.biomeWeights.meadow || 0;
+      const chance = (0.45 + wBarrens * 0.52 + wGorge * 0.35) * (1.0 - wMeadow * 0.85);
       if (rand() > chance) continue;
 
       const side = wGorge > 0.45 ? (rand() < 0.82 ? 1 : -1) : rand() < 0.5 ? -1 : 1;
@@ -543,7 +544,8 @@ export class LandmarksManager {
       if (f.isBridge) continue;
       const wBarrens = f.biomeWeights.barrens || 0;
       const wGorge = f.biomeWeights.gorge || 0;
-      const chance = 0.26 + wBarrens * 0.72 + wGorge * 0.42;
+      const wMeadow = f.biomeWeights.meadow || 0;
+      const chance = (0.26 + wBarrens * 0.72 + wGorge * 0.42) * (1.0 - wMeadow * 0.88);
       if (rand() > chance) continue;
 
       const vIdx = Math.floor(rand() * 3);
@@ -657,7 +659,7 @@ export class LandmarksManager {
       if (rand() > 0.48) continue;
       const s = startS + rand() * (endS - startS);
       const f = this.trailSpline.getFrameAt(s);
-      if (f.isBridge || f.biomeWeights.y > 0.7) continue;
+      if (f.isBridge || f.biomeWeights.y > 0.7 || (f.biomeWeights.meadow || 0) > 0.35) continue;
       const side = rand() < 0.5 ? -1 : 1;
       const u = side * (2.6 + rand() * 10.5);
       if (f.biomeWeights.z > 0.25 && u > 2.6 && u < 17.0) continue;

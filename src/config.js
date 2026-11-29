@@ -18,6 +18,7 @@ export const CONFIG = {
       'Moss Creek',
       'Boulder Barrens',
       'Cliffside Gorge',
+      'Sunlit Meadow',
     ],
   },
   PACER: {

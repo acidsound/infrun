@@ -429,6 +429,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') warpToZone(2);
   if (e.code === 'Digit4') warpToZone(3);
   if (e.code === 'Digit5') warpToZone(4);
+  if (e.code === 'Digit6') warpToZone(5);
 });
 
 const debugState = {
@@ -467,6 +468,14 @@ const ridgeFogColor = new THREE.Color('#c8925e');
 const creekFogColor = new THREE.Color('#a6825c');
 const barrensFogColor = new THREE.Color('#c69464');
 const gorgeFogColor = new THREE.Color('#9c836c');
+const meadowFogColor = new THREE.Color('#d2ceb8');
+
+const duskHemiSky = new THREE.Color('#e5c199');
+const meadowHemiSky = new THREE.Color('#cfe2f5');
+const duskHemiGround = new THREE.Color('#3d4530');
+const meadowHemiGround = new THREE.Color('#5d7a44');
+const duskSunCol = new THREE.Color('#ffdfa6');
+const meadowSunCol = new THREE.Color('#fff2d2');
 
 renderer.setAnimationLoop(() => {
   const now = performance.now() * 0.001;
@@ -484,12 +493,21 @@ renderer.setAnimationLoop(() => {
   const w = locoState.biomeWeights;
   const wB = w.barrens || 0;
   const wG = w.gorge || 0;
+  const wM = w.meadow || 0;
   scene.fog.color.setRGB(
-    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z + barrensFogColor.r * wB + gorgeFogColor.r * wG,
-    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z + barrensFogColor.g * wB + gorgeFogColor.g * wG,
-    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG
+    forestFogColor.r * w.x + ridgeFogColor.r * w.y + creekFogColor.r * w.z + barrensFogColor.r * wB + gorgeFogColor.r * wG + meadowFogColor.r * wM,
+    forestFogColor.g * w.x + ridgeFogColor.g * w.y + creekFogColor.g * w.z + barrensFogColor.g * wB + gorgeFogColor.g * wG + meadowFogColor.g * wM,
+    forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG + meadowFogColor.b * wM
   );
   scene.fog.density = sharedUniforms.uHazeDensity.value * 0.78;
+
+  // Smooth lighting shift: dark golden-hour forest -> bright, warm, airy Sunlit Meadow
+  const mSmooth = sharedUniforms.uMeadowWeight.value;
+  hemiLight.color.lerpColors(duskHemiSky, meadowHemiSky, mSmooth);
+  hemiLight.groundColor.lerpColors(duskHemiGround, meadowHemiGround, mSmooth);
+  hemiLight.intensity = THREE.MathUtils.lerp(1.28, 1.62, mSmooth);
+  sunLight.color.lerpColors(duskSunCol, meadowSunCol, mSmooth);
+  sunLight.intensity = THREE.MathUtils.lerp(2.95, 3.28, mSmooth);
 
   // Texel-snapped directional shadow frustum following player
   const sunDir = sharedUniforms.uSunDir.value;

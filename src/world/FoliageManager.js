@@ -300,7 +300,7 @@ const CAPS = {
   fernPerVariant: 34,   // 2 variants x 34 = 68 ferns/chunk
   shrubPerVariant: 30,  // 2 variants x 30 = 60 shrubs/chunk
   grass: 340,
-  flowers: 140,
+  flowers: 260,
 };
 
 const PASTEL_FLOWER_PALETTE = [
@@ -342,6 +342,23 @@ const GRASS_TINTS = [
   new THREE.Color('#c4b488'),
   new THREE.Color('#9ba47e'),
   new THREE.Color('#c2a97e'),
+];
+
+// Bright sunlit meadow palettes: fresh green grass + white, buttercup yellow & soft blush pink flowers
+const MEADOW_GRASS_TINTS = [
+  new THREE.Color('#96bf6c'), // Fresh sunlit meadow green
+  new THREE.Color('#86b45e'), // Lush clover green
+  new THREE.Color('#a8c976'), // Warm sunlit lime-olive
+  new THREE.Color('#92ba66'), // Vibrant spring grass
+];
+
+const MEADOW_FLOWER_PALETTE = [
+  new THREE.Color('#f7f4ea'), // Pure warm white daisy
+  new THREE.Color('#fbf7e0'), // Soft cream chamomile
+  new THREE.Color('#f4d262'), // Sunlit buttercup yellow
+  new THREE.Color('#ecc04c'), // Warm dandelion yellow
+  new THREE.Color('#f3b8ca'), // Soft blush pink blossom
+  new THREE.Color('#f8cdd9'), // Delicate pale rose pink
 ];
 
 function smoothstep(e0, e1, x) {
@@ -522,15 +539,16 @@ export class FoliageManager {
 
       const wBarrens = w.barrens || 0;
       const wGorge = w.gorge || 0;
+      const wMeadow = w.meadow || 0;
       const side = rand() < 0.5 ? -1 : 1;
       if (w.y > 0.45 && side < 0 && rand() < 0.92) continue;
 
       const baseDensity =
-        w.x * 0.96 + w.y * 0.30 + w.z * 0.74 + wBarrens * 0.08 + wGorge * 0.24;
+        w.x * 0.96 + w.y * 0.30 + w.z * 0.74 + wBarrens * 0.08 + wGorge * 0.24 + wMeadow * 0.14;
       const density = baseDensity * (1.0 - clearing * 0.72);
       if (rand() > density) continue;
 
-      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5;
+      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 20.5;
       let u = side * (minLat + Math.pow(rand(), 1.12) * 28.0);
       if (w.z > 0.25 && u > 2.6 && u < 17.0) continue;
       // Cliffside Gorge: keep trees off the sheer chasm drop (-18..0) and lower vertical cliff face (0..9)
@@ -595,12 +613,14 @@ export class FoliageManager {
       const side = rand() < 0.5 ? -1 : 1;
       const wBarrens = w.barrens || 0;
       const wGorge = w.gorge || 0;
+      const wMeadow = w.meadow || 0;
       // Sparse arid tussocks in Barrens & narrow verge tufts in Cliffside Gorge
       if (wBarrens > 0.35 && rand() < wBarrens * 0.58) continue;
       if (wGorge > 0.35 && rand() < wGorge * 0.62) continue;
 
-      const isVerge = i < CAPS.grass * 0.6;
-      const u = side * (isVerge ? 1.12 + rand() * 2.48 : 3.6 + Math.pow(rand(), 1.3) * 11.5);
+      const isVerge = i < CAPS.grass * (wMeadow > 0.35 ? 0.32 : 0.6);
+      const plainSpread = 11.5 + wMeadow * 16.0;
+      const u = side * (isVerge ? 1.12 + rand() * 2.48 : 3.4 + Math.pow(rand(), wMeadow > 0.35 ? 1.05 : 1.3) * plainSpread);
       if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
       if (wGorge > 0.30 && (u < -2.3 || u > 2.8)) continue;
 
@@ -618,18 +638,23 @@ export class FoliageManager {
 
       slot.grass.setMatrixAt(nGrass, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.09) * 0.5 + 0.5);
-      tmpColor.copy(GRASS_TINTS[Math.floor(rand() * GRASS_TINTS.length)]).multiplyScalar(gMacro);
+      const grassPalette = wMeadow > 0.30 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      tmpColor.copy(grassPalette[Math.floor(rand() * grassPalette.length)]).multiplyScalar(gMacro);
       slot.grass.setColorAt(nGrass, tmpColor);
       nGrass++;
 
-      // Poppies & pastel wildflowers thrive along clearings, ridge slopes, and trail verges
-      const flowerChance = (0.28 + clearing * 0.35 + w.y * 0.25) * (1.0 - (wBarrens * 0.85 + wGorge * 0.78));
+      // Poppies & pastel wildflowers in forest/ridge; dense white, yellow & soft pink carpet in Sunlit Meadow
+      const flowerChance = Math.min(
+        0.92,
+        (0.28 + clearing * 0.35 + w.y * 0.25 + wMeadow * 0.68) * (1.0 - (wBarrens * 0.85 + wGorge * 0.78))
+      );
       if (nFlowers < CAPS.flowers && rand() < flowerChance) {
-        const fSc = 0.55 + rand() * 0.65;
-        dummy.scale.set(fSc, fSc * (0.8 + rand() * 0.5), fSc);
+        const fSc = (0.58 + rand() * 0.68) * (1.0 + wMeadow * 0.22);
+        dummy.scale.set(fSc, fSc * (0.82 + rand() * 0.48), fSc);
         dummy.updateMatrix();
         slot.flowers.setMatrixAt(nFlowers, dummy.matrix);
-        const col = PASTEL_FLOWER_PALETTE[Math.floor(rand() * PASTEL_FLOWER_PALETTE.length)];
+        const fPalette = wMeadow > 0.25 ? MEADOW_FLOWER_PALETTE : PASTEL_FLOWER_PALETTE;
+        const col = fPalette[Math.floor(rand() * fPalette.length)];
         slot.flowers.setColorAt(nFlowers, col);
         nFlowers++;
       } else if (rand() < (w.x * 0.14 + w.z * 0.18 + 0.02)) {

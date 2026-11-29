@@ -75,6 +75,7 @@ export function createPBRMaterials(envMap) {
 
   terrain.onBeforeCompile = (shader) => {
     shader.uniforms.uMossMap = { value: tex.mossFloor.map };
+    shader.uniforms.uMeadowWeight = sharedUniforms.uMeadowWeight;
 
     shader.vertexShader =
       `
@@ -91,6 +92,7 @@ export function createPBRMaterials(envMap) {
     shader.fragmentShader =
       `
       uniform sampler2D uMossMap;
+      uniform float uMeadowWeight;
       varying vec3 vMacroWorldPos;
 
       float macroHash(vec2 p) {
@@ -139,7 +141,11 @@ export function createPBRMaterials(envMap) {
           wornTrail *= (1.0 - footprints * 0.16);
           wornTrail = mix(wornTrail, mossLinear * 0.85, centerSpine);
 
-          diffuseColor.rgb = mix(wornTrail, mossLinear, mossBlend);
+          // Shift dark forest moss to lush sunlit alpine meadow green in Sunlit Meadow
+          vec3 freshMeadowGreen = mossLinear * vec3(1.18, 1.48, 0.92) + vec3(0.05, 0.11, 0.02);
+          vec3 groundFoliageCol = mix(mossLinear, freshMeadowGreen, uMeadowWeight);
+          vec3 meadowTrail = mix(wornTrail, wornTrail * vec3(1.14, 1.12, 1.04), uMeadowWeight * 0.65);
+          diffuseColor.rgb = mix(meadowTrail, groundFoliageCol, mossBlend);
 
           // World-space macro variation (breaks UV tiling with natural soil moisture & lichen patches)
           float mLarge = macroNoise(vMacroWorldPos.xz * 0.065);
@@ -154,7 +160,7 @@ export function createPBRMaterials(envMap) {
         `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_macro_v5';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_macro_v6';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,

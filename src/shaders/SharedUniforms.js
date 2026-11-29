@@ -10,12 +10,13 @@ export const sharedUniforms = {
   uWindDir: { value: new THREE.Vector2(0.84, 0.54) },
   uWindStrength: { value: 1.0 },
   uBiomeWeights: { value: new THREE.Vector3(1, 0, 0) }, // Legacy 3-channel shader uniform (Forest, Ridge, Creek)
+  uMeadowWeight: { value: 0.0 },                        // Smooth weight for bright open Sunlit Meadow
   uPlayerPos: { value: new THREE.Vector3() },
 };
 
 /**
- * Advances global time, wind, player position, and golden-hour atmospheric density
- * across all 5 biomes (Spruce Forest, Sunset Ridge, Moss Creek, Boulder Barrens, Cliffside Gorge).
+ * Advances global time, wind, player position, and golden-hour/sunlit-meadow atmospheric density
+ * across all 6 biomes.
  */
 export function updateSharedUniforms(dt, elapsed, playerPos, biomeWeights) {
   sharedUniforms.uTime.value = elapsed;
@@ -36,14 +37,22 @@ export function updateSharedUniforms(dt, elapsed, playerPos, biomeWeights) {
   const wCreek = biomeWeights ? biomeWeights.z || 0 : 0;
   const wBarrens = biomeWeights ? biomeWeights.barrens || 0 : 0;
   const wGorge = biomeWeights ? biomeWeights.gorge || 0 : 0;
+  const wMeadow = biomeWeights ? biomeWeights.meadow || 0 : 0;
 
-  // Sheltered in Spruce Forest, brisk in Ridge & Barrens, gusty funnel wind in Cliffside Gorge
+  sharedUniforms.uMeadowWeight.value = THREE.MathUtils.lerp(
+    sharedUniforms.uMeadowWeight.value,
+    wMeadow,
+    Math.min(1, dt * 1.8)
+  );
+
+  // Sheltered in Spruce Forest, pleasant breeze in Sunlit Meadow, brisk in Ridge/Barrens/Gorge
   const targetWind =
     wForest * 0.65 +
     wRidge * 1.32 +
     wCreek * 0.85 +
     wBarrens * 1.48 +
-    wGorge * 1.62;
+    wGorge * 1.62 +
+    wMeadow * 1.18;
   const gust = 1.0 + 0.14 * Math.sin(elapsed * 0.45) + 0.08 * Math.sin(elapsed * 1.15);
   sharedUniforms.uWindStrength.value = THREE.MathUtils.lerp(
     sharedUniforms.uWindStrength.value,
@@ -52,13 +61,14 @@ export function updateSharedUniforms(dt, elapsed, playerPos, biomeWeights) {
   );
   sharedUniforms.uWindTime.value += dt * (0.65 + sharedUniforms.uWindStrength.value * 0.4);
 
-  // Golden-hour aerial mist density (crisper dry air in Barrens, deeper mist in Creek & Gorge)
+  // Atmospheric haze: airy and crystal-open in Sunlit Meadow, richer mist in forest/creek/gorge
   const targetHaze =
     wForest * 0.0115 +
     wRidge * 0.0092 +
     wCreek * 0.0125 +
     wBarrens * 0.0084 +
-    wGorge * 0.0118;
+    wGorge * 0.0118 +
+    wMeadow * 0.0062;
   sharedUniforms.uHazeDensity.value = THREE.MathUtils.lerp(
     sharedUniforms.uHazeDensity.value,
     targetHaze,

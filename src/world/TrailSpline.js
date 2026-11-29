@@ -82,15 +82,16 @@ function domainWarpedFbm(s, u, scale = 0.045) {
  *  4: Cliffside Gorge -> Moss Creek (2), Boulder Barrens (3), Sunset Ridge (1)
  */
 const BIOME_TRANSITIONS = {
-  0: [1, 2],
-  1: [3, 4, 0],
-  2: [0, 4],
-  3: [4, 1],
-  4: [2, 3, 1],
+  0: [5, 1, 2],    // Dense Spruce Forest opens into Sunlit Meadow, Sunset Ridge, or Moss Creek
+  1: [3, 5, 4],    // Sunset Ridge flows into Boulder Barrens, Sunlit Meadow, or Cliffside Gorge
+  2: [5, 0, 4],    // Moss Creek opens into Sunlit Meadow, Spruce Forest, or Cliffside Gorge
+  3: [4, 1],       // Boulder Barrens leads into Cliffside Gorge or Sunset Ridge
+  4: [5, 2, 3],    // Narrow Cliffside Gorge releases into wide Sunlit Meadow, Moss Creek, or Barrens
+  5: [0, 1, 2],    // Sunlit Meadow gently re-enters Spruce Forest, Sunset Ridge, or Moss Creek
 };
 
-// Opening 5-zone arc showcasing every biome in a coherent geological journey
-const OPENING_BIOME_SEQUENCE = [0, 1, 3, 4, 2];
+// Opening 6-zone arc: Forest -> immediate release into Sunlit Meadow -> Ridge -> Barrens -> Gorge -> Creek
+const OPENING_BIOME_SEQUENCE = [0, 5, 1, 3, 4, 2];
 
 /**
  * Infinite C2-continuous 3D spline generator with arc-length parameterization,
@@ -253,7 +254,7 @@ export class TrailSpline {
 
     const seg = this.biomeSegments[segIdx];
     const nextSeg = this.biomeSegments[segIdx + 1];
-    const weights = [0, 0, 0, 0, 0];
+    const weights = [0, 0, 0, 0, 0, 0];
 
     if (nextSeg && clampedS > seg.endS - seg.blendLen) {
       const t = smoothstep(seg.endS - seg.blendLen, seg.endS, clampedS);
@@ -269,6 +270,7 @@ export class TrailSpline {
       z: weights[2],       // 2: Moss Creek
       barrens: weights[3], // 3: Boulder Barrens
       gorge: weights[4],   // 4: Cliffside Gorge
+      meadow: weights[5],  // 5: Sunlit Meadow
       weights,
     };
   }
@@ -371,6 +373,7 @@ export class TrailSpline {
     const wCreek = w.z || 0;
     const wBarrens = w.barrens || 0;
     const wGorge = w.gorge || 0;
+    const wMeadow = w.meadow || 0;
 
     // Crisp raised mossy/grassy verge lip flanking the single-track path
     // Reduced on the drop-off side of Cliffside Gorge so the cliff ledge feels thrillingly exposed
@@ -451,12 +454,19 @@ export class TrailSpline {
       gorgeOffset -= chasmUnder * 9.5;
     }
 
+    // 5. Sunlit Meadow — wide, gently rolling open green hills (360-degree liberating horizon)
+    const meadowRoll =
+      domainWarpedFbm(s, lateralU, 0.024) * (0.45 + reliefScale * 1.85) +
+      Math.sin(s * 0.018 + lateralU * 0.04) * 0.55 * reliefScale;
+    const meadowOffset = lipLift * 0.45 + (0.06 + distOut * 0.025 + meadowRoll) * edgeBlend;
+
     return (
       forestBank * wForest +
       ridgeOffset * wRidge +
       creekOffset * wCreek +
       barrensOffset * wBarrens +
-      gorgeOffset * wGorge
+      gorgeOffset * wGorge +
+      meadowOffset * wMeadow
     );
   }
 
