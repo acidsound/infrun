@@ -28,10 +28,6 @@ function safeMerge(parts) {
   return mergeGeometries(normalized, false);
 }
 
-/**
- * Builds a tapered organic spline tube with optional root-buttress fluting.
- * Replaces rigid CylinderGeometry trunks with asymmetrical, naturally tapering wood.
- */
 function buildTaperedSplineTube(curve, tubularSegs, radialSegs, radiusFn, buttressCount = 0) {
   const frames = curve.computeFrenetFrames(tubularSegs, false);
   const rings = tubularSegs + 1;
@@ -57,7 +53,6 @@ function buildTaperedSplineTube(curve, tubularSegs, radialSegs, radiusFn, buttre
       const theta = u * Math.PI * 2;
       let r = baseR;
 
-      // Root flare buttresses near base (t < 0.16)
       if (buttressCount > 0 && t < 0.18) {
         const rootWeight = Math.pow(1.0 - t / 0.18, 1.8);
         const lobe = Math.pow(Math.max(0, Math.cos(theta * buttressCount + 0.4)), 2.0);
@@ -100,11 +95,6 @@ function buildTaperedSplineTube(curve, tubularSegs, radialSegs, radiusFn, buttre
   return geo;
 }
 
-/**
- * Spherical / Hemispherical Proxy Normal Transfer for alpha-card foliage.
- * Blends flat plane normals toward a smooth volumetric proxy normal so foliage
- * catches golden-hour directional light with soft depth instead of paper-card creases.
- */
 function transferSphericalNormals(geo, centerY, scaleY = 1.0, blend = 0.78) {
   const pos = geo.attributes.position;
   const norm = geo.attributes.normal;
@@ -129,12 +119,6 @@ function transferSphericalNormals(geo, centerY, scaleY = 1.0, blend = 0.78) {
   return geo;
 }
 
-/**
- * Builds 3 distinct Spruce / Pine archetype variants (trunk + canopy pair):
- *  0: Tall cathedral spruce (slender spire, dense symmetrical-irregular whorls)
- *  1: Wind-swept alpine pine (leaning curved spline trunk, high asymmetric crown)
- *  2: Broad mature forest spruce (flared buttress base, wide drooping lower boughs, dead stubs)
- */
 function buildSpruceArchetype(variant) {
   const rand = createPRNG(variant * 911 + 42);
   const heights = [17.2, 15.0, 15.8];
@@ -158,16 +142,16 @@ function buildSpruceArchetype(variant) {
   ]);
 
   const trunkParts = [];
-  const mainTrunk = buildTaperedSplineTube(
-    trunkCurve,
-    12,
-    8,
-    (t) => THREE.MathUtils.lerp(baseR, 0.055, Math.pow(t, 0.78)),
-    variant === 2 ? 5 : 4
+  trunkParts.push(
+    buildTaperedSplineTube(
+      trunkCurve,
+      12,
+      8,
+      (t) => THREE.MathUtils.lerp(baseR, 0.055, Math.pow(t, 0.78)),
+      variant === 2 ? 5 : 4
+    )
   );
-  trunkParts.push(mainTrunk);
 
-  // Dead lower branch stubs for silhouette breakup
   const stubCount = variant === 2 ? 5 : 3;
   for (let s = 0; s < stubCount; s++) {
     const t = 0.12 + (s / stubCount) * 0.26 + rand() * 0.04;
@@ -184,7 +168,6 @@ function buildSpruceArchetype(variant) {
     );
   }
 
-  // Canopy: staggered drooping bough cards attached to the curved trunk centerline
   const canopyParts = [];
   const startFrac = variant === 1 ? 0.30 : variant === 2 ? 0.13 : 0.17;
   const tiers = variant === 0 ? 11 : variant === 1 ? 9 : 10;
@@ -198,7 +181,6 @@ function buildSpruceArchetype(variant) {
     const branches = ti === tiers - 1 ? 4 : variant === 1 ? 5 : 6;
 
     for (let b = 0; b < branches; b++) {
-      // Intentional occasional gap on windswept variant for organic silhouette breakup
       if (variant === 1 && ti < 4 && rand() < 0.22) continue;
 
       const ang = (b / branches) * Math.PI * 2 + ti * 0.85 + (rand() - 0.5) * 0.38;
@@ -207,7 +189,6 @@ function buildSpruceArchetype(variant) {
       const card = new THREE.PlaneGeometry(r * 1.38, r * 1.62, 2, 2);
       card.translate(0, r * 0.72, 0);
 
-      // Gravity-arched droop + slight wind twist
       const pos = card.attributes.position;
       for (let v = 0; v < pos.count; v++) {
         const py = pos.getY(v);
@@ -233,14 +214,65 @@ function buildSpruceArchetype(variant) {
   };
 }
 
+/**
+ * Rounded leafy pastoral broadleaf tree for Sunlit Meadow distant treeline
+ * (soft billowing green crown with spherical proxy normals).
+ */
+function buildMeadowBroadleafArchetype() {
+  const rand = createPRNG(606);
+  const trunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.2, 0),
+    new THREE.Vector3(0.14, 2.2, -0.08),
+    new THREE.Vector3(-0.08, 4.8, 0.12),
+    new THREE.Vector3(0.05, 6.8, 0.04),
+  ]);
+  const trunk = buildTaperedSplineTube(
+    trunkCurve,
+    9,
+    7,
+    (t) => THREE.MathUtils.lerp(0.36, 0.12, Math.pow(t, 0.7)),
+    4
+  );
+
+  // Soft rounded crown assembled from clustered leafy puffs around 5 lobes
+  const canopyParts = [];
+  const lobes = [
+    { x: 0.0, y: 7.4, z: 0.0, r: 2.9 },
+    { x: 1.6, y: 6.2, z: 0.8, r: 2.2 },
+    { x: -1.5, y: 6.3, z: 0.9, r: 2.3 },
+    { x: 0.6, y: 6.0, z: -1.6, r: 2.2 },
+    { x: -1.1, y: 5.8, z: -1.3, r: 2.0 },
+  ];
+  for (let l = 0; l < lobes.length; l++) {
+    const lb = lobes[l];
+    for (let c = 0; c < 6; c++) {
+      const ang = (c / 6) * Math.PI * 2 + l * 0.7;
+      const card = new THREE.PlaneGeometry(lb.r * 1.45, lb.r * 1.35, 1, 1);
+      card.rotateX((rand() - 0.5) * 0.75);
+      card.rotateY(ang);
+      card.rotateZ((rand() - 0.5) * 0.45);
+      card.translate(
+        lb.x + (rand() - 0.5) * 0.45,
+        lb.y + (rand() - 0.5) * 0.45,
+        lb.z + (rand() - 0.5) * 0.45
+      );
+      canopyParts.push(card);
+    }
+  }
+  const canopy = safeMerge(canopyParts);
+  transferSphericalNormals(canopy, 6.5, 0.9, 0.86);
+
+  return { trunk, canopy };
+}
+
 function buildFernArchetype(variant) {
   const parts = [];
   const frondCount = variant === 0 ? 7 : 10;
-  const maxLen = variant === 0 ? 0.96 : 1.18;
+  const maxLen = variant === 0 ? 0.86 : 1.05;
   for (let i = 0; i < frondCount; i++) {
     const ang = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.22 + variant * 0.4;
     const len = maxLen * (0.82 + (i % 3) * 0.12);
-    const frond = new THREE.PlaneGeometry(0.46, len, 1, 3);
+    const frond = new THREE.PlaneGeometry(0.44, len, 1, 3);
     frond.translate(0, len * 0.5, 0);
     const pos = frond.attributes.position;
     for (let v = 0; v < pos.count; v++) {
@@ -257,33 +289,64 @@ function buildFernArchetype(variant) {
   return transferSphericalNormals(geo, 0.22, 1.1, 0.68);
 }
 
-function buildWildGrassGeometry() {
+/**
+ * Low-profile, wide-splayed short meadow turf carpet (0.28-0.38m tall).
+ * Creates continuous, soft ground-hugging grass cover so foliage blends seamlessly
+ * into the terrain instead of looking like stiff stalks poked into bare dirt.
+ */
+function buildShortTurfGeometry() {
   const parts = [];
-  for (let i = 0; i < 3; i++) {
-    const p = new THREE.PlaneGeometry(0.86, 0.96, 1, 2);
-    p.translate(0, 0.48, 0);
+  const count = 5;
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2 + 0.2;
+    const p = new THREE.PlaneGeometry(1.38, 0.38, 1, 2);
+    p.translate(0, 0.18, 0);
     const pos = p.attributes.position;
     for (let v = 0; v < pos.count; v++) {
-      const u = pos.getY(v) / 0.96;
-      pos.setZ(v, u * u * 0.12 * (i === 1 ? -1 : 1));
+      const u = pos.getY(v) / 0.38;
+      pos.setZ(v, u * u * 0.14);
     }
     p.computeVertexNormals();
-    p.rotateY((i * Math.PI) / 3 + 0.15);
+    p.rotateX(0.24 + (i % 2) * 0.12);
+    p.rotateY(ang);
+    p.translate(Math.cos(ang) * 0.22, 0, Math.sin(ang) * 0.22);
     parts.push(p);
   }
   const geo = safeMerge(parts);
-  return transferSphericalNormals(geo, 0.15, 1.0, 0.55);
+  return transferSphericalNormals(geo, 0.08, 1.2, 0.72);
+}
+
+/**
+ * Soft mid-height swaying field grass (0.58m, natural organic arch).
+ */
+function buildWildGrassGeometry() {
+  const parts = [];
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.PlaneGeometry(0.92, 0.62, 1, 2);
+    p.translate(0, 0.30, 0);
+    const pos = p.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const u = pos.getY(v) / 0.62;
+      pos.setZ(v, u * u * 0.16 * (i === 1 ? -1 : 1));
+    }
+    p.computeVertexNormals();
+    p.rotateX(0.14);
+    p.rotateY((i * Math.PI) / 3 + 0.18);
+    parts.push(p);
+  }
+  const geo = safeMerge(parts);
+  return transferSphericalNormals(geo, 0.14, 1.0, 0.64);
 }
 
 function buildWoodlandBushArchetype(variant) {
   const parts = [];
   const count = variant === 0 ? 6 : 8;
   const w = variant === 0 ? 0.96 : 1.24;
-  const h = variant === 0 ? 0.94 : 0.78;
+  const h = variant === 0 ? 0.88 : 0.74;
   for (let i = 0; i < count; i++) {
     const ang = (i / count) * Math.PI * 2 + variant * 0.5;
     const card = new THREE.PlaneGeometry(w, h, 1, 1);
-    card.translate(0, h * 0.46, 0);
+    card.translate(0, h * 0.44, 0);
     card.rotateX(0.30 + (i % 3) * 0.16);
     card.rotateY(ang);
     if (variant === 1 && i >= 5) {
@@ -296,11 +359,13 @@ function buildWoodlandBushArchetype(variant) {
 }
 
 const CAPS = {
-  sprucePerVariant: 16, // 3 variants x 16 = 48 trees/chunk (including saplings)
-  fernPerVariant: 34,   // 2 variants x 34 = 68 ferns/chunk
-  shrubPerVariant: 30,  // 2 variants x 30 = 60 shrubs/chunk
-  grass: 340,
-  flowers: 260,
+  sprucePerVariant: 16,
+  broadleaf: 14,
+  fernPerVariant: 30,
+  shrubPerVariant: 26,
+  shortTurf: 440,
+  grass: 240,
+  flowers: 280,
 };
 
 const PASTEL_FLOWER_PALETTE = [
@@ -312,13 +377,27 @@ const PASTEL_FLOWER_PALETTE = [
   new THREE.Color('#a4cfb8'), // Soft mint-sage blossom
 ];
 
-// Gritty, desaturated natural foliage tint palettes (breaks copy-paste uniformity)
+// Clustered meadow flower patch families (matching sunlit pastoral meadow: poppies, daisies, pink, lavender)
+const MEADOW_PATCH_FAMILIES = [
+  [new THREE.Color('#de4e38'), new THREE.Color('#e86148'), new THREE.Color('#d44432')], // Crimson poppies
+  [new THREE.Color('#faf6ea'), new THREE.Color('#f6efd6'), new THREE.Color('#f4d25c')], // White daisies & buttercups
+  [new THREE.Color('#f4bacb'), new THREE.Color('#f8cfd9'), new THREE.Color('#faf6ec')], // Soft blush pink & white
+  [new THREE.Color('#a5a0dc'), new THREE.Color('#8eb4de'), new THREE.Color('#c5bce6')], // Soft lavender & sky-blue
+];
+
 const SPRUCE_TINTS = [
-  new THREE.Color('#9ea68f'), // Deep olive pine
-  new THREE.Color('#8f9b86'), // Cool alpine spruce
-  new THREE.Color('#adb092'), // Sun-warmed mossy pine
-  new THREE.Color('#969d7e'), // Earthy conifer
-  new THREE.Color('#b4aa88'), // Autumn-kissed amber-olive
+  new THREE.Color('#9ea68f'),
+  new THREE.Color('#8f9b86'),
+  new THREE.Color('#adb092'),
+  new THREE.Color('#969d7e'),
+  new THREE.Color('#b4aa88'),
+];
+
+const BROADLEAF_TINTS = [
+  new THREE.Color('#8ab35c'),
+  new THREE.Color('#7ca652'),
+  new THREE.Color('#98be68'),
+  new THREE.Color('#83ad58'),
 ];
 
 const TRUNK_TINTS = [
@@ -337,28 +416,17 @@ const UNDERSTORY_TINTS = [
 ];
 
 const GRASS_TINTS = [
-  new THREE.Color('#b6b28d'),
-  new THREE.Color('#a4aa86'),
-  new THREE.Color('#c4b488'),
-  new THREE.Color('#9ba47e'),
-  new THREE.Color('#c2a97e'),
+  new THREE.Color('#b0ad88'),
+  new THREE.Color('#9ea480'),
+  new THREE.Color('#bcb084'),
+  new THREE.Color('#959e7a'),
 ];
 
-// Bright sunlit meadow palettes: fresh green grass + white, buttercup yellow & soft blush pink flowers
 const MEADOW_GRASS_TINTS = [
-  new THREE.Color('#96bf6c'), // Fresh sunlit meadow green
-  new THREE.Color('#86b45e'), // Lush clover green
-  new THREE.Color('#a8c976'), // Warm sunlit lime-olive
-  new THREE.Color('#92ba66'), // Vibrant spring grass
-];
-
-const MEADOW_FLOWER_PALETTE = [
-  new THREE.Color('#f7f4ea'), // Pure warm white daisy
-  new THREE.Color('#fbf7e0'), // Soft cream chamomile
-  new THREE.Color('#f4d262'), // Sunlit buttercup yellow
-  new THREE.Color('#ecc04c'), // Warm dandelion yellow
-  new THREE.Color('#f3b8ca'), // Soft blush pink blossom
-  new THREE.Color('#f8cdd9'), // Delicate pale rose pink
+  new THREE.Color('#96bf68'),
+  new THREE.Color('#86b35a'),
+  new THREE.Color('#a8ca74'),
+  new THREE.Color('#8fb962'),
 ];
 
 function smoothstep(e0, e1, x) {
@@ -367,9 +435,11 @@ function smoothstep(e0, e1, x) {
 }
 
 /**
- * Pooled instanced photorealistic forest trees (3 tapered-spline archetypes with
- * spherical proxy normals), ecologically clustered understory (2 fern & 2 shrub
- * archetypes), dense trail-edge backlit grass, and per-instance albedo tinting.
+ * Pooled instanced foliage:
+ * - 3 tapered-spline conifer archetypes + 1 rounded meadow broadleaf tree archetype
+ * - Short ground-hugging continuous turf carpet (eliminates stiff "poked-into-dirt" weeds)
+ * - Biome-appropriate grass suppression in rocky Barrens & Cliffside Gorge
+ * - Color-grouped wildflower patches in Sunlit Meadow
  */
 export class FoliageManager {
   constructor(scene, trailSpline, materials) {
@@ -380,12 +450,16 @@ export class FoliageManager {
     const spruceA = buildSpruceArchetype(0);
     const spruceB = buildSpruceArchetype(1);
     const spruceC = buildSpruceArchetype(2);
+    const broadleaf = buildMeadowBroadleafArchetype();
 
     this.geos = {
       spruceTrunks: [spruceA.trunk, spruceB.trunk, spruceC.trunk],
       spruceCanopies: [spruceA.canopy, spruceB.canopy, spruceC.canopy],
+      broadleafTrunk: broadleaf.trunk,
+      broadleafCanopy: broadleaf.canopy,
       ferns: [buildFernArchetype(0), buildFernArchetype(1)],
       shrubs: [buildWoodlandBushArchetype(0), buildWoodlandBushArchetype(1)],
+      shortTurf: buildShortTurfGeometry(),
       grass: buildWildGrassGeometry(),
     };
 
@@ -415,12 +489,15 @@ export class FoliageManager {
       spruceCanopy1: this._makeInstanced(this.geos.spruceCanopies[1], this.materials.spruceFoliage, CAPS.sprucePerVariant, false, true),
       spruceTrunk2: this._makeInstanced(this.geos.spruceTrunks[2], this.materials.bark, CAPS.sprucePerVariant, true, true),
       spruceCanopy2: this._makeInstanced(this.geos.spruceCanopies[2], this.materials.spruceFoliage, CAPS.sprucePerVariant, false, true),
+      broadleafTrunk: this._makeInstanced(this.geos.broadleafTrunk, this.materials.bark, CAPS.broadleaf, true, true),
+      broadleafCanopy: this._makeInstanced(this.geos.broadleafCanopy, this.materials.woodlandBush, CAPS.broadleaf, false, true),
       fern0: this._makeInstanced(this.geos.ferns[0], this.materials.fern, CAPS.fernPerVariant, false, true),
       fern1: this._makeInstanced(this.geos.ferns[1], this.materials.fern, CAPS.fernPerVariant, false, true),
       shrub0: this._makeInstanced(this.geos.shrubs[0], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
       shrub1: this._makeInstanced(this.geos.shrubs[1], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
+      shortTurf: this._makeInstanced(this.geos.shortTurf, this.materials.wildGrass, CAPS.shortTurf, false, true),
       grass: this._makeInstanced(this.geos.grass, this.materials.wildGrass, CAPS.grass, false, true),
-      flowers: this._makeInstanced(this.geos.grass, this.materials.wildflowers, CAPS.flowers, false, true),
+      flowers: this._makeInstanced(this.geos.shortTurf, this.materials.wildflowers, CAPS.flowers, false, true),
     };
   }
 
@@ -435,8 +512,10 @@ export class FoliageManager {
     const span = endS - startS;
 
     const nSpruce = [0, 0, 0];
+    let nBroadleaf = 0;
     const nFern = [0, 0];
     const nShrub = [0, 0];
+    let nShortTurf = 0;
     let nGrass = 0;
     let nFlowers = 0;
 
@@ -445,11 +524,9 @@ export class FoliageManager {
     const ferns = [slot.fern0, slot.fern1];
     const shrubs = [slot.shrub0, slot.shrub1];
 
-    // Track placed tree positions in (s, u) for blue-noise spacing & ecological clustering
     const placedTrees = [];
 
     const addTree = (s, u, w, sc, forceVariant = -1) => {
-      // Biome-weighted archetype selection (Sunset Ridge favors wind-swept variant 1)
       let vIdx = forceVariant;
       if (vIdx < 0) {
         const r = rand();
@@ -486,7 +563,6 @@ export class FoliageManager {
       trunks[vIdx].setMatrixAt(idx, dummy.matrix);
       canopies[vIdx].setMatrixAt(idx, dummy.matrix);
 
-      // World-space macro variation + per-instance tinting
       const macroShift = 0.90 + 0.18 * (Math.sin(s * 0.045 + u * 0.08) * 0.5 + 0.5);
       tmpColor.copy(SPRUCE_TINTS[Math.floor(rand() * SPRUCE_TINTS.length)]).multiplyScalar(macroShift);
       canopies[vIdx].setColorAt(idx, tmpColor);
@@ -501,9 +577,9 @@ export class FoliageManager {
       if (nFern[fIdx] >= CAPS.fernPerVariant) return;
       if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.04, frame.position.z + frame.right.z * u);
+      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
-      dummy.scale.setScalar((0.72 + rand() * 0.58) * scaleBoost);
+      dummy.scale.setScalar((0.70 + rand() * 0.52) * scaleBoost);
       dummy.updateMatrix();
 
       const idx = nFern[fIdx]++;
@@ -517,9 +593,9 @@ export class FoliageManager {
       if (nShrub[sIdx] >= CAPS.shrubPerVariant) return;
       if (w.z > 0.25 && u > 2.8 && u < 16.5) return;
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
+      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.setScalar((0.78 + rand() * 0.85) * scaleBoost);
+      dummy.scale.setScalar((0.75 + rand() * 0.80) * scaleBoost);
       dummy.updateMatrix();
 
       const idx = nShrub[sIdx]++;
@@ -528,7 +604,7 @@ export class FoliageManager {
       shrubs[sIdx].setColorAt(idx, tmpColor);
     };
 
-    // 1. Mature Trees with Blue-Noise Minimum-Spacing Rejection + Ecological Clustering
+    // 1. Mature Trees (Blue-Noise Minimum Spacing + Distant Broadleaf Treeline in Sunlit Meadow)
     const treeTries = 64;
     for (let i = 0; i < treeTries; i++) {
       const s = startS + rand() * span;
@@ -543,21 +619,53 @@ export class FoliageManager {
       const side = rand() < 0.5 ? -1 : 1;
       if (w.y > 0.45 && side < 0 && rand() < 0.92) continue;
 
+      // In Sunlit Meadow, populate the distant horizon rim (19m..40m) with soft rounded broadleaf green trees!
+      if (wMeadow > 0.45) {
+        if (nBroadleaf < CAPS.broadleaf && rand() < 0.48) {
+          const u = side * (19.0 + rand() * 21.0);
+          let tooClose = false;
+          for (let j = 0; j < placedTrees.length; j++) {
+            const ds = s - placedTrees[j].s;
+            const du = u - placedTrees[j].u;
+            if (ds * ds + du * du < 28.0) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (!tooClose) {
+            const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
+            dummy.position.set(frame.position.x + frame.right.x * u, y - 0.25, frame.position.z + frame.right.z * u);
+            dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+            const bSc = 0.85 + rand() * 0.65;
+            dummy.scale.set(bSc * (0.9 + rand() * 0.25), bSc, bSc * (0.9 + rand() * 0.25));
+            dummy.updateMatrix();
+            slot.broadleafTrunk.setMatrixAt(nBroadleaf, dummy.matrix);
+            slot.broadleafCanopy.setMatrixAt(nBroadleaf, dummy.matrix);
+            tmpColor.copy(BROADLEAF_TINTS[Math.floor(rand() * BROADLEAF_TINTS.length)]).multiplyScalar(0.92 + rand() * 0.16);
+            slot.broadleafCanopy.setColorAt(nBroadleaf, tmpColor);
+            tmpColor.copy(TRUNK_TINTS[Math.floor(rand() * TRUNK_TINTS.length)]);
+            slot.broadleafTrunk.setColorAt(nBroadleaf, tmpColor);
+            nBroadleaf++;
+            placedTrees.push({ s, u, side, sc: bSc });
+          }
+        }
+        // Only occasional distant cypress/spruce mixed into the meadow treeline
+        if (rand() > 0.12) continue;
+      }
+
       const baseDensity =
         w.x * 0.96 + w.y * 0.30 + w.z * 0.74 + wBarrens * 0.08 + wGorge * 0.24 + wMeadow * 0.14;
       const density = baseDensity * (1.0 - clearing * 0.72);
       if (rand() > density) continue;
 
-      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 20.5;
-      let u = side * (minLat + Math.pow(rand(), 1.12) * 28.0);
+      const minLat = 2.45 + clearing * 9.5 + wBarrens * 5.5 + wMeadow * 21.0;
+      let u = side * (minLat + Math.pow(rand(), 1.12) * 24.0);
       if (w.z > 0.25 && u > 2.6 && u < 17.0) continue;
-      // Cliffside Gorge: keep trees off the sheer chasm drop (-18..0) and lower vertical cliff face (0..9)
       if (wGorge > 0.30) {
         if (u < 0 && u > -21.0) continue;
         if (u > 0 && u < 9.5) u = 10.0 + rand() * 18.0;
       }
 
-      // Minimum-distance Poisson/blue-noise rejection so trunks never overlap
       let tooClose = false;
       for (let j = 0; j < placedTrees.length; j++) {
         const ds = s - placedTrees[j].s;
@@ -569,98 +677,174 @@ export class FoliageManager {
       }
       if (tooClose) continue;
 
-      // Staggered Ecotone: trees shrink naturally as they approach arid Barrens / exposed Gorge rims
       const ecotoneScale = 1.0 - (wBarrens * 0.48 + wGorge * 0.28);
       const sc = (0.76 + rand() * 0.70) * Math.max(0.42, ecotoneScale);
       if (!addTree(s, u, w, sc)) break;
       placedTrees.push({ s, u, side, sc });
 
-      // Ecological clustering: spawn 1-2 ferns, a shrub, or a young sapling around mature tree bases
-      const clusterRadius = 1.4 + rand() * 2.2;
-      for (let c = 0; c < 2; c++) {
-        const cAng = rand() * Math.PI * 2;
-        const cs = THREE.MathUtils.clamp(s + Math.cos(cAng) * clusterRadius, startS, endS);
-        const cu = u + Math.sin(cAng) * clusterRadius;
-        if (Math.abs(cu) < 1.65) continue;
-        const cf = this.trailSpline.getFrameAt(cs);
-        if (cf.isBridge) continue;
-        if (rand() < 0.58) {
-          addFern(cs, cu, cf, cf.biomeWeights, 1.05);
-        } else {
-          addShrub(cs, cu, cf, cf.biomeWeights, 0.95);
-        }
-      }
-
-      // Occasional young sapling near a mature parent tree
-      if (rand() < 0.26 && Math.abs(u) > 4.2) {
-        const sapAng = rand() * Math.PI * 2;
-        const sapS = THREE.MathUtils.clamp(s + Math.cos(sapAng) * 2.6, startS, endS);
-        const sapU = u + Math.sin(sapAng) * 2.6;
-        if (Math.abs(sapU) > 2.6) {
-          addTree(sapS, sapU, w, 0.36 + rand() * 0.22);
+      // Ecological clustering around mature forest/creek trunks (skip in open Meadow & Barrens)
+      if (wMeadow < 0.35 && wBarrens < 0.35) {
+        const clusterRadius = 1.4 + rand() * 2.2;
+        for (let c = 0; c < 2; c++) {
+          const cAng = rand() * Math.PI * 2;
+          const cs = THREE.MathUtils.clamp(s + Math.cos(cAng) * clusterRadius, startS, endS);
+          const cu = u + Math.sin(cAng) * clusterRadius;
+          if (Math.abs(cu) < 1.85) continue;
+          const cf = this.trailSpline.getFrameAt(cs);
+          if (cf.isBridge) continue;
+          if (rand() < 0.58) {
+            addFern(cs, cu, cf, cf.biomeWeights, 1.02);
+          } else {
+            addShrub(cs, cu, cf, cf.biomeWeights, 0.92);
+          }
         }
       }
     }
 
-    // 2. Dense trail-edge backlit grasses, wildflowers, and secondary understory
+    // 2. Continuous Short Ground-Cover Turf Carpet (0.28-0.38m)
+    //    Fills rolling green hills seamlessly in Meadow, Ridge & Forest; suppressed in rocky Barrens & Gorge!
+    for (let i = 0; i < CAPS.shortTurf; i++) {
+      const s = startS + rand() * span;
+      const frame = this.trailSpline.getFrameAt(s);
+      if (frame.isBridge) continue;
+      const w = frame.biomeWeights;
+      const wBarrens = w.barrens || 0;
+      const wGorge = w.gorge || 0;
+      const wMeadow = w.meadow || 0;
+
+      // Rocky barrens & cliffside gorge stay clean dirt/stone with almost no roadside grass
+      const turfChance =
+        wMeadow * 1.0 + w.y * 0.85 + w.x * 0.58 + w.z * 0.65 + wBarrens * 0.04 + wGorge * 0.03;
+      if (rand() > turfChance) continue;
+
+      const side = rand() < 0.5 ? -1 : 1;
+      const maxSpread = wMeadow > 0.3 ? 28.0 : 14.5;
+      // Continuous soft coverage from path verge (1.35m) outward across the hillside
+      const u = side * (1.32 + Math.pow(rand(), wMeadow > 0.3 ? 1.15 : 1.35) * maxSpread);
+      if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
+
+      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
+      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
+      dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
+      // Taper turf height shorter right next to the dirt path for organic transition
+      const edgeTaper = smoothstep(1.25, 2.4, Math.abs(u));
+      const scW = 0.85 + rand() * 0.85;
+      const scH = (0.55 + edgeTaper * 0.55) * (0.75 + rand() * 0.55);
+      dummy.scale.set(scW, scH, scW);
+      dummy.updateMatrix();
+
+      slot.shortTurf.setMatrixAt(nShortTurf, dummy.matrix);
+      const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.08) * 0.5 + 0.5);
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
+      slot.shortTurf.setColorAt(nShortTurf, tmpColor);
+      nShortTurf++;
+    }
+
+    // 3. Soft Mid-Height Swaying Grass Tufts (organic clusters off the immediate dirt lip; none in Barrens/Gorge)
     for (let i = 0; i < CAPS.grass; i++) {
       const s = startS + rand() * span;
       const frame = this.trailSpline.getFrameAt(s);
       if (frame.isBridge) continue;
-
       const w = frame.biomeWeights;
-      const clearing = smoothstep(0.42, 0.82, Math.sin(s * 0.022 + 1.1));
-      const side = rand() < 0.5 ? -1 : 1;
       const wBarrens = w.barrens || 0;
       const wGorge = w.gorge || 0;
       const wMeadow = w.meadow || 0;
-      // Sparse arid tussocks in Barrens & narrow verge tufts in Cliffside Gorge
-      if (wBarrens > 0.35 && rand() < wBarrens * 0.58) continue;
-      if (wGorge > 0.35 && rand() < wGorge * 0.62) continue;
 
-      const isVerge = i < CAPS.grass * (wMeadow > 0.35 ? 0.32 : 0.6);
-      const plainSpread = 11.5 + wMeadow * 16.0;
-      const u = side * (isVerge ? 1.12 + rand() * 2.48 : 3.4 + Math.pow(rand(), wMeadow > 0.35 ? 1.05 : 1.3) * plainSpread);
+      // No stiff grass stalks in rocky Barrens or sheer Cliffside Gorge
+      if (wBarrens + wGorge > 0.35) continue;
+      const tuftChance = wMeadow * 0.55 + w.y * 0.65 + w.x * 0.52 + w.z * 0.60;
+      if (rand() > tuftChance) continue;
+
+      const side = rand() < 0.5 ? -1 : 1;
+      // Keep mid-height grass back from the bare dirt edge (2.0m+) so short turf bridges the gap naturally
+      const u = side * (2.05 + Math.pow(rand(), 1.25) * (wMeadow > 0.3 ? 18.0 : 10.5));
       if (w.z > 0.25 && u > 2.8 && u < 16.5) continue;
-      if (wGorge > 0.30 && (u < -2.3 || u > 2.8)) continue;
 
       const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(
-        frame.position.x + frame.right.x * u,
-        y - 0.04,
-        frame.position.z + frame.right.z * u
-      );
-      const lean = isVerge ? -side * (0.08 + rand() * 0.14) : 0;
-      dummy.rotation.set(0, rand() * Math.PI * 2, lean);
-      const sc = 0.65 + rand() * 0.85;
-      dummy.scale.set(sc, sc * (0.75 + rand() * 0.75), sc);
+      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
+      dummy.rotation.set((rand() - 0.5) * 0.10, rand() * Math.PI * 2, (rand() - 0.5) * 0.10);
+      const sc = 0.62 + rand() * 0.55;
+      dummy.scale.set(sc, sc * (0.72 + rand() * 0.45), sc);
       dummy.updateMatrix();
 
       slot.grass.setMatrixAt(nGrass, dummy.matrix);
       const gMacro = 0.90 + 0.18 * (Math.cos(s * 0.055 - u * 0.09) * 0.5 + 0.5);
-      const grassPalette = wMeadow > 0.30 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
-      tmpColor.copy(grassPalette[Math.floor(rand() * grassPalette.length)]).multiplyScalar(gMacro);
+      const pal = wMeadow > 0.25 ? MEADOW_GRASS_TINTS : GRASS_TINTS;
+      tmpColor.copy(pal[Math.floor(rand() * pal.length)]).multiplyScalar(gMacro);
       slot.grass.setColorAt(nGrass, tmpColor);
       nGrass++;
 
-      // Poppies & pastel wildflowers in forest/ridge; dense white, yellow & soft pink carpet in Sunlit Meadow
-      const flowerChance = Math.min(
-        0.92,
-        (0.28 + clearing * 0.35 + w.y * 0.25 + wMeadow * 0.68) * (1.0 - (wBarrens * 0.85 + wGorge * 0.78))
-      );
-      if (nFlowers < CAPS.flowers && rand() < flowerChance) {
-        const fSc = (0.58 + rand() * 0.68) * (1.0 + wMeadow * 0.22);
-        dummy.scale.set(fSc, fSc * (0.82 + rand() * 0.48), fSc);
-        dummy.updateMatrix();
-        slot.flowers.setMatrixAt(nFlowers, dummy.matrix);
-        const fPalette = wMeadow > 0.25 ? MEADOW_FLOWER_PALETTE : PASTEL_FLOWER_PALETTE;
-        const col = fPalette[Math.floor(rand() * fPalette.length)];
-        slot.flowers.setColorAt(nFlowers, col);
-        nFlowers++;
-      } else if (rand() < (w.x * 0.14 + w.z * 0.18 + 0.02)) {
-        addFern(s, u, frame, w, 0.92);
-      } else if (rand() < (w.x * 0.14 + w.y * 0.18 + 0.03)) {
-        addShrub(s, u, frame, w, 0.95);
+      if (wMeadow < 0.35 && rand() < (w.x * 0.14 + w.z * 0.18)) {
+        addFern(s, u, frame, w, 0.90);
+      } else if (wMeadow < 0.35 && rand() < (w.x * 0.12 + w.y * 0.16)) {
+        addShrub(s, u, frame, w, 0.90);
+      }
+    }
+
+    // 4. Clustered Flower Patches (Color-grouped poppy, daisy/yellow, pink & lavender drifts in Sunlit Meadow)
+    const midFrame = this.trailSpline.getFrameAt(startS + span * 0.5);
+    const midMeadow = midFrame.biomeWeights.meadow || 0;
+    const midBarrens = midFrame.biomeWeights.barrens || 0;
+    const midGorge = midFrame.biomeWeights.gorge || 0;
+
+    if (midMeadow > 0.25) {
+      const patchCount = 5;
+      for (let p = 0; p < patchCount && nFlowers < CAPS.flowers; p++) {
+        const patchS = startS + (p + 0.5) * (span / patchCount) + (rand() - 0.5) * 3.0;
+        const side = p % 2 === 0 ? -1 : 1;
+        const patchU = side * (2.2 + rand() * 14.5);
+        const family = MEADOW_PATCH_FAMILIES[(chunkIndex + p) % MEADOW_PATCH_FAMILIES.length];
+        const blooms = 34 + Math.floor(rand() * 24);
+        const patchRadS = 2.6 + rand() * 2.4;
+        const patchRadU = 2.2 + rand() * 3.2;
+
+        for (let b = 0; b < blooms && nFlowers < CAPS.flowers; b++) {
+          const ang = rand() * Math.PI * 2;
+          const dist = Math.sqrt(rand());
+          const fs = THREE.MathUtils.clamp(patchS + Math.cos(ang) * dist * patchRadS, startS, endS);
+          const fu = patchU + Math.sin(ang) * dist * patchRadU;
+          if (Math.abs(fu) < 1.55) continue;
+
+          const f = this.trailSpline.getFrameAt(fs);
+          if (f.isBridge) continue;
+          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);
+          dummy.position.set(f.position.x + f.right.x * fu, y - 0.04, f.position.z + f.right.z * fu);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          const fSc = 0.58 + rand() * 0.52;
+          dummy.scale.set(fSc, fSc * (0.85 + rand() * 0.50), fSc);
+          dummy.updateMatrix();
+
+          slot.flowers.setMatrixAt(nFlowers, dummy.matrix);
+          const col = family[Math.floor(rand() * family.length)];
+          slot.flowers.setColorAt(nFlowers, col);
+          nFlowers++;
+        }
+      }
+    } else if (midBarrens + midGorge < 0.45) {
+      // Subtle scattered wildflower clumps in Forest clearings & Sunset Ridge
+      const clumpCount = 3;
+      for (let p = 0; p < clumpCount && nFlowers < CAPS.flowers; p++) {
+        const patchS = startS + rand() * span;
+        const side = rand() < 0.5 ? -1 : 1;
+        const patchU = side * (2.0 + rand() * 7.5);
+        const col = PASTEL_FLOWER_PALETTE[Math.floor(rand() * PASTEL_FLOWER_PALETTE.length)];
+        for (let b = 0; b < 14 && nFlowers < CAPS.flowers; b++) {
+          const fs = THREE.MathUtils.clamp(patchS + (rand() - 0.5) * 3.2, startS, endS);
+          const fu = patchU + (rand() - 0.5) * 2.8;
+          if (Math.abs(fu) < 1.55) continue;
+          const f = this.trailSpline.getFrameAt(fs);
+          if (f.isBridge || (f.biomeWeights.z > 0.25 && fu > 2.8 && fu < 16.5)) continue;
+          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);
+          dummy.position.set(f.position.x + f.right.x * fu, y - 0.04, f.position.z + f.right.z * fu);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          const fSc = 0.50 + rand() * 0.45;
+          dummy.scale.set(fSc, fSc * (0.85 + rand() * 0.45), fSc);
+          dummy.updateMatrix();
+          slot.flowers.setMatrixAt(nFlowers, dummy.matrix);
+          slot.flowers.setColorAt(nFlowers, col);
+          nFlowers++;
+        }
       }
     }
 
@@ -668,10 +852,13 @@ export class FoliageManager {
       trunks[v].count = nSpruce[v];
       canopies[v].count = nSpruce[v];
     }
+    slot.broadleafTrunk.count = nBroadleaf;
+    slot.broadleafCanopy.count = nBroadleaf;
     for (let v = 0; v < 2; v++) {
       ferns[v].count = nFern[v];
       shrubs[v].count = nShrub[v];
     }
+    slot.shortTurf.count = nShortTurf;
     slot.grass.count = nGrass;
     slot.flowers.count = nFlowers;
 

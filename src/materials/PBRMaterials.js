@@ -16,6 +16,7 @@ function injectFoliageBacklightAndWind(material, { windAmp = 0.08, sssStrength =
       uniform vec2 uWindDir;
       uniform float uWindStrength;
       varying vec3 vCustomWorldPos;
+      varying float vGroundAo;
       ` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -31,6 +32,8 @@ function injectFoliageBacklightAndWind(material, { windAmp = 0.08, sssStrength =
         transformed.x += uWindDir.x * sway * wFactor;
         transformed.z += uWindDir.y * sway * wFactor;
         vCustomWorldPos = cwp.xyz;
+        // Soft root-to-tip grounding AO so foliage blends naturally into soil instead of looking stuck on top
+        vGroundAo = ${tipPivot ? 'mix(0.68, 1.06, smoothstep(0.0, 0.45, uv.y))' : '1.0'};
         `
       );
 
@@ -39,8 +42,15 @@ function injectFoliageBacklightAndWind(material, { windAmp = 0.08, sssStrength =
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       varying vec3 vCustomWorldPos;
+      varying float vGroundAo;
       ` +
       shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+        #include <color_fragment>
+        diffuseColor.rgb *= vGroundAo;
+        `
+      ).replace(
         '#include <dithering_fragment>',
         `
         vec3 viewDirW = normalize(cameraPosition - vCustomWorldPos);
@@ -51,12 +61,12 @@ function injectFoliageBacklightAndWind(material, { windAmp = 0.08, sssStrength =
         `
       );
   };
-  material.customProgramCacheKey = () => `foliage_${windAmp}_${sssStrength}_${tipPivot}`;
+  material.customProgramCacheKey = () => `foliage_ao_${windAmp}_${sssStrength}_${tipPivot}`;
 }
 
 /**
- * Gritty, matte, natural PBR materials with crisp trail-vs-moss ground separation
- * and world-space macro albedo variation to break UV tiling repetition.
+ * Gritty, matte, natural PBR materials with organic meandering trail edges,
+ * tactile pebble/soil/footprint path detail, and world-space macro variation.
  */
 export function createPBRMaterials(envMap) {
   const tex = createPBRTextureSet();
@@ -64,7 +74,7 @@ export function createPBRMaterials(envMap) {
   const terrain = new THREE.MeshStandardMaterial({
     map: tex.dirtTrail.map,
     normalMap: tex.dirtTrail.normalMap,
-    normalScale: new THREE.Vector2(1.05, 1.05),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: tex.dirtTrail.roughnessMap,
     roughness: 0.95,
     metalness: 0.0,
@@ -117,50 +127,61 @@ export function createPBRMaterials(envMap) {
         `
         #ifdef USE_COLOR
           vec3 mossLinear = pow(texture2D(uMossMap, vMapUv).rgb, vec3(2.2));
-          float mossBlend = clamp(vColor.g, 0.0, 1.0);
+
+          // Organic meandering dirt-to-grass boundary (breaks ruler-straight path edges)
+          float edgeNoise = (macroNoise(vMacroWorldPos.xz * 0.55) - 0.5) * 0.34
+                          + (macroNoise(vMacroWorldPos.xz * 1.85 + vec2(7.1, -3.4)) - 0.5) * 0.16;
+          float mossBlend = smoothstep(0.18, 0.78, clamp(vColor.g + edgeNoise, 0.0, 1.0));
           float trailMask = 1.0 - mossBlend;
 
-          // Longitudinal worn runner tracks / vertical path decals along the dirt trail
+          // Longitudinal worn runner tracks + tactile gravel pebbles & soil patches along the path
           float wander = sin(vMapUv.y * 0.42) * 0.045;
           float latU = vMapUv.x + wander;
-          float trackL = smoothstep(0.14, 0.02, abs(latU + 0.21));
-          float trackR = smoothstep(0.14, 0.02, abs(latU - 0.21));
+          float trackL = smoothstep(0.16, 0.02, abs(latU + 0.20));
+          float trackR = smoothstep(0.16, 0.02, abs(latU - 0.20));
           float wornTracks = clamp(trackL + trackR, 0.0, 1.0) * trailMask;
 
-          // Subtle staggered footstep compression impressions along each longitudinal track
           float stepPulseL = smoothstep(0.55, 0.95, sin(vMapUv.y * 9.5)) * trackL;
           float stepPulseR = smoothstep(0.55, 0.95, sin(vMapUv.y * 9.5 + 3.14159)) * trackR;
           float footprints = clamp(stepPulseL + stepPulseR, 0.0, 1.0) * trailMask;
 
-          // Subtle grassy/pine-needle spine down the exact middle between the two tracks
-          float centerSpine = smoothstep(0.11, 0.0, abs(latU)) * trailMask * 0.28;
+          // Micro gravel & clay-patch variation directly on the dirt path for realistic ground detail
+          float pebbleGrain = macroNoise(vMacroWorldPos.xz * 6.8);
+          float pebbleSpeck = smoothstep(0.76, 0.92, pebbleGrain) * trailMask;
+          float clayPatch = macroNoise(vMacroWorldPos.xz * 0.72 + vec2(3.1, 8.7)) * trailMask;
+
+          // Soft grassy/pine-needle spine down the exact middle between the two worn tracks
+          float centerSpine = smoothstep(0.13, 0.0, abs(latU)) * trailMask * (0.26 + 0.18 * macroNoise(vMacroWorldPos.xz * 0.9));
 
           vec3 wornTrail = diffuseColor.rgb * mix(1.06, 0.88, mossBlend);
-          // Dusty worn longitudinal track lines + darker packed step prints
-          wornTrail = mix(wornTrail, wornTrail * vec3(1.26, 1.20, 1.12), wornTracks * 0.58);
-          wornTrail *= (1.0 - footprints * 0.16);
-          wornTrail = mix(wornTrail, mossLinear * 0.85, centerSpine);
+          wornTrail = mix(wornTrail, wornTrail * vec3(1.24, 1.18, 1.08), wornTracks * 0.52);
+          wornTrail = mix(wornTrail, wornTrail * vec3(0.84, 0.80, 0.76), clayPatch * 0.28);
+          wornTrail = mix(wornTrail, wornTrail * vec3(1.32, 1.28, 1.22), pebbleSpeck * 0.45);
+          wornTrail *= (1.0 - footprints * 0.14);
 
-          // Shift dark forest moss to lush sunlit alpine meadow green in Sunlit Meadow
-          vec3 freshMeadowGreen = mossLinear * vec3(1.18, 1.48, 0.92) + vec3(0.05, 0.11, 0.02);
+          // Shift dark forest moss to lush sunlit alpine meadow green & warm sandy footpath in Sunlit Meadow
+          vec3 freshMeadowGreen = mossLinear * vec3(1.22, 1.56, 0.90) + vec3(0.05, 0.12, 0.02);
           vec3 groundFoliageCol = mix(mossLinear, freshMeadowGreen, uMeadowWeight);
-          vec3 meadowTrail = mix(wornTrail, wornTrail * vec3(1.14, 1.12, 1.04), uMeadowWeight * 0.65);
+          wornTrail = mix(wornTrail, groundFoliageCol * 0.88, centerSpine);
+
+          vec3 meadowTrail = mix(wornTrail, wornTrail * vec3(1.22, 1.14, 0.96) + vec3(0.03, 0.02, 0.005), uMeadowWeight * 0.72);
           diffuseColor.rgb = mix(meadowTrail, groundFoliageCol, mossBlend);
 
-          // World-space macro variation (breaks UV tiling with natural soil moisture & lichen patches)
+          // World-space macro variation (breaks UV tiling with natural soil moisture & sunlit patches)
           float mLarge = macroNoise(vMacroWorldPos.xz * 0.065);
           float mMed = macroNoise(vMacroWorldPos.xz * 0.21 + vec2(17.3, -9.1));
-          float macroShade = mix(0.82, 1.16, mLarge * 0.65 + mMed * 0.35);
-          vec3 macroTint = mix(vec3(0.92, 0.96, 0.88), vec3(1.08, 1.00, 0.90), mLarge);
+          float macroShade = mix(0.84, 1.16, mLarge * 0.65 + mMed * 0.35);
+          vec3 macroTint = mix(vec3(0.92, 0.97, 0.88), vec3(1.08, 1.01, 0.90), mLarge);
           diffuseColor.rgb *= macroShade * macroTint;
 
-          // Dark moisture crease along carved trail verge & rocky creek banks
-          diffuseColor.rgb *= (1.0 - clamp(vColor.b * 0.42, 0.0, 0.45));
+          // Dark moisture crease along carved trail verge & rocky creek banks (softened in dry sunlit meadow)
+          float creaseWeight = mix(0.42, 0.16, uMeadowWeight);
+          diffuseColor.rgb *= (1.0 - clamp(vColor.b * creaseWeight, 0.0, 0.45));
         #endif
         `
       );
   };
-  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_macro_v6';
+  terrain.customProgramCacheKey = () => 'pbr_terrain_trail_organic_v7';
 
   const bark = new THREE.MeshStandardMaterial({
     map: tex.coniferBark.map,
@@ -211,26 +232,26 @@ export function createPBRMaterials(envMap) {
   const wildGrass = new THREE.MeshStandardMaterial({
     map: tex.wildGrass.map,
     alphaMap: tex.wildGrass.alphaMap,
-    alphaTest: 0.36,
+    alphaTest: 0.34,
     side: THREE.DoubleSide,
     roughness: 0.88,
     metalness: 0.0,
     envMap,
     envMapIntensity: 0.38,
   });
-  injectFoliageBacklightAndWind(wildGrass, { windAmp: 0.14, sssStrength: 1.45, tipPivot: true });
+  injectFoliageBacklightAndWind(wildGrass, { windAmp: 0.13, sssStrength: 1.40, tipPivot: true });
 
   const wildflowers = new THREE.MeshStandardMaterial({
     map: tex.wildflowerCluster.map,
     alphaMap: tex.wildflowerCluster.alphaMap,
-    alphaTest: 0.36,
+    alphaTest: 0.35,
     side: THREE.DoubleSide,
     roughness: 0.90,
     metalness: 0.0,
     envMap,
     envMapIntensity: 0.42,
   });
-  injectFoliageBacklightAndWind(wildflowers, { windAmp: 0.11, sssStrength: 0.95, tipPivot: true });
+  injectFoliageBacklightAndWind(wildflowers, { windAmp: 0.10, sssStrength: 0.95, tipPivot: true });
 
   const rock = new THREE.MeshStandardMaterial({
     map: tex.mossyRock.map,

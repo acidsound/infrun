@@ -371,6 +371,47 @@ function buildMonolithGeometry() {
   return geo;
 }
 
+/**
+ * Rustic 2-rail weathered wooden pasture fence section (3.0m) for Sunlit Meadow.
+ */
+function buildPastureFenceGeo() {
+  const rand = createPRNG(515);
+  const parts = [];
+
+  // Sturdy hewn timber fence post at start of section
+  const post = new THREE.BoxGeometry(0.13, 1.12, 0.13);
+  post.rotateZ((rand() - 0.5) * 0.04);
+  post.translate(0, 0.48, -1.5);
+  parts.push(post);
+
+  // Twin weathered horizontal rails spanning 3.05m along Z
+  for (const ry of [0.46, 0.86]) {
+    const rail = new THREE.BoxGeometry(0.06, 0.11, 3.06);
+    rail.rotateX((rand() - 0.5) * 0.015);
+    rail.translate(0.05, ry, 0);
+    parts.push(rail);
+  }
+  return safeMerge(parts);
+}
+
+/**
+ * Low embedded trailside gravel/pebble cluster for realistic dirt-path grounding
+ * in Boulder Barrens, Cliffside Gorge, and forest trail verges.
+ */
+function buildTrailPebbleClusterGeo() {
+  const rand = createPRNG(313);
+  const parts = [];
+  for (let i = 0; i < 5; i++) {
+    const r = 0.055 + rand() * 0.075;
+    const pebble = new THREE.DodecahedronGeometry(r, 0);
+    pebble.scale(1.25, 0.45 + rand() * 0.25, 0.95);
+    pebble.rotateY(rand() * Math.PI);
+    pebble.translate((rand() - 0.5) * 0.65, r * 0.22, (rand() - 0.5) * 0.65);
+    parts.push(pebble);
+  }
+  return safeMerge(parts);
+}
+
 const CAPS = {
   rootPerVariant: 14,
   boulderPerVariant: 10,
@@ -379,6 +420,8 @@ const CAPS = {
   logPerVariant: 4,
   cairn: 4,
   snag: 5,
+  fence: 18,
+  pebbles: 26,
   bridge: 10,
 };
 
@@ -411,6 +454,8 @@ export class LandmarksManager {
       monolith: buildMonolithGeometry(),
       cairn: buildTrailCairnGeometry(),
       snag: buildWeatheredSnagGeometry(),
+      fence: buildPastureFenceGeo(),
+      pebbles: buildTrailPebbleClusterGeo(),
       bridge: buildBridgeSectionGeo(),
     };
 
@@ -447,6 +492,8 @@ export class LandmarksManager {
       monolith: this._makeInstanced(this.geos.monolith, this.materials.rock, CAPS.monolith, true, true),
       cairn: this._makeInstanced(this.geos.cairn, this.materials.rock, CAPS.cairn, true, true),
       snag: this._makeInstanced(this.geos.snag, this.materials.bark, CAPS.snag, true, true),
+      fence: this._makeInstanced(this.geos.fence, this.materials.woodBridge, CAPS.fence, true, true),
+      pebbles: this._makeInstanced(this.geos.pebbles, this.materials.rock, CAPS.pebbles, false, true),
       bridge: this._makeInstanced(this.geos.bridge, this.materials.woodBridge, CAPS.bridge, true, true),
     };
   }
@@ -472,6 +519,8 @@ export class LandmarksManager {
     let nMonolith = 0;
     let nCairn = 0;
     let nSnag = 0;
+    let nFence = 0;
+    let nPebbles = 0;
     let nBridge = 0;
 
     // 1. Modular plank-built timber footbridge for Moss Creek
@@ -671,6 +720,63 @@ export class LandmarksManager {
       slot.snag.setMatrixAt(nSnag++, dummy.matrix);
     }
 
+    // 8. Rustic Wooden Pasture Fences lining Sunlit Meadow dirt path (staggered alternating stretches)
+    for (let s = startS; s < endS && nFence < CAPS.fence; s += 3.0) {
+      const f = this.trailSpline.getFrameAt(s);
+      if (f.isBridge) continue;
+      const wMeadow = f.biomeWeights.meadow || 0;
+      if (wMeadow < 0.45) continue;
+
+      const yaw = Math.atan2(-f.tangent.x, -f.tangent.z);
+      // Staggered organic stretches: right fence, then gap, then left fence curving along bends
+      const rightOn = Math.sin(s * 0.045 + 0.5) > -0.25;
+      const leftOn = Math.sin(s * 0.045 + 2.8) > 0.15;
+
+      if (rightOn && nFence < CAPS.fence) {
+        const u = 2.45;
+        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
+        dummy.position.set(f.position.x + f.right.x * u, y - 0.04, f.position.z + f.right.z * u);
+        dummy.rotation.set(-f.pitch, yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        slot.fence.setMatrixAt(nFence++, dummy.matrix);
+      }
+      if (leftOn && nFence < CAPS.fence) {
+        const u = -2.45;
+        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
+        dummy.position.set(f.position.x + f.right.x * u, y - 0.04, f.position.z + f.right.z * u);
+        dummy.rotation.set(-f.pitch, yaw + Math.PI, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        slot.fence.setMatrixAt(nFence++, dummy.matrix);
+      }
+    }
+
+    // 9. Embedded Trailside Pebbles & Gravel Stones (adds tactile ground realism on rocky & dirt trails)
+    for (let i = 0; i < CAPS.pebbles; i++) {
+      const s = startS + rand() * (endS - startS);
+      const f = this.trailSpline.getFrameAt(s);
+      if (f.isBridge) continue;
+      const wBarrens = f.biomeWeights.barrens || 0;
+      const wGorge = f.biomeWeights.gorge || 0;
+      const wMeadow = f.biomeWeights.meadow || 0;
+      const pebbleChance = 0.42 + wBarrens * 0.55 + wGorge * 0.52 - wMeadow * 0.20;
+      if (rand() > pebbleChance) continue;
+
+      const side = rand() < 0.5 ? -1 : 1;
+      const u = side * (0.95 + rand() * 1.45);
+      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
+      dummy.position.set(f.position.x + f.right.x * u, y - 0.015, f.position.z + f.right.z * u);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      const pSc = 0.75 + rand() * 0.85;
+      dummy.scale.set(pSc, pSc * (0.7 + rand() * 0.4), pSc);
+      dummy.updateMatrix();
+      slot.pebbles.setMatrixAt(nPebbles, dummy.matrix);
+      tmpColor.copy(ROCK_TINTS[Math.floor(rand() * ROCK_TINTS.length)]).multiplyScalar(0.92 + rand() * 0.16);
+      slot.pebbles.setColorAt(nPebbles, tmpColor);
+      nPebbles++;
+    }
+
     for (let v = 0; v < 2; v++) {
       roots[v].count = nRoot[v];
       logs[v].count = nLog[v];
@@ -682,6 +788,8 @@ export class LandmarksManager {
     slot.monolith.count = nMonolith;
     slot.cairn.count = nCairn;
     slot.snag.count = nSnag;
+    slot.fence.count = nFence;
+    slot.pebbles.count = nPebbles;
     slot.bridge.count = nBridge;
 
     for (const key of Object.keys(slot)) {

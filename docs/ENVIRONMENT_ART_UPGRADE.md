@@ -62,6 +62,17 @@
 
 ---
 
+
+### 2.5 자연스러운 길 디테일 & 전원 초원(Pastoral Meadow) 고도화 (`FoliageManager.js`, `LandmarksManager.js`, `MeadowWindmill.js`, `PBRMaterials.js`)
+- **식생 접지 AO & 얕은 연속 잔디 (`buildShortTurfGeometry`, `vGroundAo`)**: 길가에 키 큰 풀이 뻣뻣하게 꽂힌 느낌을 없애기 위해, `0.28~0.38m` 높이의 넓게 퍼진 얕은 잔디 카펫(`shortTurf`)을 추가하고 셰이더에서 뿌리 쪽을 자연스럽게 어둡게(`vGroundAo`) 처리해 지면과의 연속성을 확보했습니다.
+- **바이옴별 길가 절제 & 현실감 있는 흙길 디테일**: `Boulder Barrens`와 `Cliffside Gorge`에서는 길가 풀을 억제하고 대신 **유기적으로 구불거리는 흙길 경계 노이즈(`edgeNoise`), 자갈·점토 패치 셰이더(`pebbleSpeck`, `clayPatch`), 그리고 3D 길가 돌멩이 클러스터(`buildTrailPebbleClusterGeo`)**로 길 자체의 촉감과 현실감을 높였습니다.
+- **전원 초원 랜드마크 & 색군락 꽃밭 (`Sunlit Meadow`)**:
+  - **회전하는 언덕 풍차 (`src/world/MeadowWindmill.js`)**: 초원 언덕 위에 석조 기단·회벽 탑·목재 발코니·4엽 격자 날개 풍차를 배치하고 `uWindStrength`에 맞춰 부드럽게 회전합니다.
+  - **목재 울타리 (`buildPastureFenceGeo`)**: 초원 흙길을 따라 좌우 교차로 이어지는 2단 목재 담장을 스플라인 곡률에 맞춰 배치했습니다.
+  - **색군락 꽃밭 & 원경 초록 활엽수**: 무작위 점묘 대신 양귀비(붉은색)·데이지/노랑·연분홍·라벤더 색군락 패치(`MEADOW_PATCH_FAMILIES`)로 묶어 배치하고, 원경(`19~40m`)에는 둥근 수관의 초록 활엽수(`buildMeadowBroadleafArchetype`)를 배치했습니다.
+
+---
+
 ## 3. 향후 작업 시 바로 쓸 수 있는 3D 아티스트 프롬프트 템플릿
 
 앞으로 새 바이옴(예: 가을 자작나무 숲, 설산, 해안 절벽)이나 신규 프롭을 AI와 함께 추가할 때 아래 블록을 그대로 참고해 지시하면 품질이 안정적으로 유지됩니다.
