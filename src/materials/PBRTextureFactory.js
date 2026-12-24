@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createDirtTrailTextures } from './GroundTexture.js';
 
 function makeCanvas(size = 512) {
   const c = document.createElement('canvas');
@@ -64,107 +65,36 @@ function createPRNG(seed) {
   };
 }
 
-function buildDirtTrailTextures(size = 512) {
-  const { canvas, ctx } = makeCanvas(size);
-  const { canvas: rCanvas, ctx: rCtx } = makeCanvas(size);
-  const height = new Float32Array(size * size);
-  const rand = createPRNG(101);
+// Stamp across every touched edge of a repeating tile. This also handles
+// diagonally crossing corner stamps instead of clipping a colour patch.
+function wrapStamp(size,x,y,r,paint){
+  const xs=[x],ys=[y];
+  if(x-r<0)xs.push(x+size); if(x+r>size)xs.push(x-size);
+  if(y-r<0)ys.push(y+size); if(y+r>size)ys.push(y-size);
+  for(const px of xs)for(const py of ys)paint(px,py);
+}
 
-  // Compacted dark-loam single-track earth with dusty ochre worn center
-  ctx.fillStyle = '#3f2f23';
-  ctx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#f0f0f0';
-  rCtx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rad = 14 + rand() * 44;
-    ctx.fillStyle = rand() > 0.45
-      ? `rgba(99, 76, 56, ${0.14 + rand() * 0.16})`
-      : `rgba(42, 30, 22, ${0.14 + rand() * 0.18})`;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
+// Warm needle litter is its own surface, not a global grade applied to the meadow.
+function buildPineDuff(size=256) {
+  const {canvas,ctx}=makeCanvas(size), rand=createPRNG(19017);
+  ctx.fillStyle='#484034'; ctx.fillRect(0,0,size,size);
+  for(let i=0;i<130;i++){
+    const x=rand()*size,y=rand()*size,r=3+rand()*17;
+    ctx.fillStyle=rand()>.45?'rgba(105,81,53,.19)':'rgba(39,38,31,.22)';
+    wrapStamp(size,x,y,r,(px,py)=>{ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();});
   }
-
-  // Base undulating soil clods + longitudinal cart/wheel ruts baked directly into heightfield
-  for (let y = 0; y < size; y++) {
-    const v = (y / size) * Math.PI * 2;
-    for (let x = 0; x < size; x++) {
-      const u = (x / size) * Math.PI * 2;
-      // Subtle twin rut grooves + uneven packed dirt undulations
-      const rut = Math.sin(u * 2.0 + Math.sin(v) * 0.35) * 0.14;
-      const clod = Math.sin(u * 7.0 + v * 5.0) * 0.06 + Math.cos(u * 13.0 - v * 11.0) * 0.04;
-      height[y * size + x] = 0.45 + rut + clod;
-    }
+  for(let i=0;i<930;i++){
+    const x=rand()*size,y=rand()*size,a=rand()*Math.PI*2,l=2+rand()*8.5;
+    const dx=Math.cos(a)*l,dy=Math.sin(a)*l,bend=(rand()-.5)*.28;
+    ctx.strokeStyle=rand()<.42?'rgba(119,92,59,.62)':
+                    rand()<.59?'rgba(60,49,34,.83)':'rgba(90,77,49,.82)';
+    ctx.lineWidth=.62+rand()*.62;
+    wrapStamp(size,x,y,l+1,(px,py)=>{
+      ctx.beginPath();ctx.moveTo(px-dx*.5,py-dy*.5);
+      ctx.quadraticCurveTo(px+dy*bend,py-dx*bend,px+dx*.5,py+dy*.5);ctx.stroke();
+    });
   }
-
-  // Paint darker compacted roughness in rut troughs vs rougher loose dirt on ridges
-  rCtx.fillStyle = '#e8e8e8';
-  rCtx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 60; i++) {
-    const rx = rand() * size;
-    const rw = 8 + rand() * 24;
-    rCtx.fillStyle = rand() > 0.5 ? 'rgba(180,180,180,0.35)' : 'rgba(250,250,250,0.35)';
-    rCtx.fillRect(rx, 0, rw, size);
-  }
-
-  // Embossed 3D gravel pebbles & soil lumps (multi-pixel smooth height domes for crisp normal relief)
-  for (let i = 0; i < 950; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 1.6 + Math.pow(rand(), 1.5) * 5.4;
-    const tone = 56 + Math.floor(rand() * 64);
-    ctx.fillStyle = `rgb(${tone + 18}, ${tone + 8}, ${Math.max(20, tone - 6)})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * (0.65 + rand() * 0.35), rand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Stamp smooth hemispherical height dome into heightfield so Sobel normal map catches sunlight on every pebble!
-    const ir = Math.ceil(r);
-    const cx = Math.floor(x);
-    const cy = Math.floor(y);
-    const bumpH = 0.24 + rand() * 0.34;
-    for (let dy = -ir; dy <= ir; dy++) {
-      const py = (cy + dy + size) % size;
-      for (let dx = -ir; dx <= ir; dx++) {
-        const d2 = (dx * dx + dy * dy) / (r * r);
-        if (d2 < 1.0) {
-          const px = (cx + dx + size) % size;
-          height[py * size + px] = Math.min(1.0, height[py * size + px] + (1.0 - d2) * bumpH);
-        }
-      }
-    }
-  }
-
-  // Fine compacted grit & fallen pine needles
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < 750; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const ang = rand() * Math.PI * 2;
-    const len = 7 + rand() * 13;
-    ctx.strokeStyle = rand() > 0.4
-      ? `rgba(116, 84, 52, ${0.42 + rand() * 0.26})`
-      : `rgba(54, 38, 24, ${0.48 + rand() * 0.26})`;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    ctx.stroke();
-  }
-
-  const img = ctx.getImageData(0, 0, size, size).data;
-  for (let i = 0; i < size * size; i++) {
-    const lum = (img[i * 4] * 0.4 + img[i * 4 + 1] * 0.4 + img[i * 4 + 2] * 0.2) / 255;
-    height[i] = Math.min(1, height[i] * 0.72 + lum * 0.28);
-  }
-
-  return {
-    map: finalizeTexture(canvas, true),
-    normalMap: heightToNormalTexture(height, size, 4.2),
-    roughnessMap: finalizeTexture(rCanvas, false),
-  };
+  return finalizeTexture(canvas,true);
 }
 
 function buildMossFloorTextures(size = 512) {
@@ -182,9 +112,9 @@ function buildMossFloorTextures(size = 512) {
     const rad = 4 + rand() * 15;
     const g = 82 + Math.floor(rand() * 48);
     ctx.fillStyle = `rgba(${Math.floor(g * 0.68)}, ${g}, ${Math.floor(g * 0.42)}, 0.54)`;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
+    wrapStamp(size,x,y,rad+1,(px,py)=>{
+      ctx.beginPath();ctx.arc(px,py,rad,0,Math.PI*2);ctx.fill();
+    });
   }
 
   for (let i = 0; i < 650; i++) {
@@ -193,10 +123,10 @@ function buildMossFloorTextures(size = 512) {
     const ang = rand() * Math.PI * 2;
     ctx.strokeStyle = 'rgba(72, 54, 34, 0.48)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(ang) * 11, y + Math.sin(ang) * 11);
-    ctx.stroke();
+    wrapStamp(size,x,y,12,(px,py)=>{
+      ctx.beginPath();ctx.moveTo(px,py);
+      ctx.lineTo(px+Math.cos(ang)*11,py+Math.sin(ang)*11);ctx.stroke();
+    });
   }
 
   const img = ctx.getImageData(0, 0, size, size).data;
@@ -478,7 +408,7 @@ function buildWildGrassTextures(size = 256) {
   };
 }
 
-function buildMossyRockTextures(size = 256) {
+function buildMossyRockTextures(size = 256, forCliff = false) {
   const { canvas, ctx } = makeCanvas(size);
   const height = new Float32Array(size * size);
   const rand = createPRNG(606);
@@ -494,11 +424,14 @@ function buildMossyRockTextures(size = 256) {
     ctx.fillStyle = rand() > 0.74
       ? 'rgba(56, 70, 38, 0.45)'
       : `rgba(${v}, ${v - 3}, ${v - 6}, 0.5)`;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    if(forCliff)wrapStamp(size,x,y,r+1,(px,py)=>{
+      ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();
+    });else{
+      ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+    }
   }
 
+  if(forCliff)return finalizeTexture(canvas,true);
   const img = ctx.getImageData(0, 0, size, size).data;
   for (let i = 0; i < size * size; i++) {
     height[i] = img[i * 4] / 255;
@@ -574,8 +507,9 @@ function buildWildflowerClusterTextures(size = 256) {
 
 export function createPBRTextureSet() {
   return {
-    dirtTrail: buildDirtTrailTextures(512),
+    dirtTrail: createDirtTrailTextures(),
     mossFloor: buildMossFloorTextures(512),
+    pineDuff: buildPineDuff(256),
     coniferBark: buildConiferBarkTextures(512),
     spruceBranch: buildSpruceBranchTextures(512),
     woodlandBush: buildWoodlandBushTextures(256),
@@ -583,5 +517,6 @@ export function createPBRTextureSet() {
     wildGrass: buildWildGrassTextures(256),
     wildflowerCluster: buildWildflowerClusterTextures(256),
     mossyRock: buildMossyRockTextures(256),
+    cliffRock: buildMossyRockTextures(256,true),
   };
 }

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>infrun · Geometry regression</title>
+<h1>Geometry regression</h1>
+<p>Runs the real Three.js world managers without rendering or starting audio. Close the tab afterwards.</p>
+<pre id="result">Loading the project's pinned Three.js modules…</pre>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.164.1/build/three.module.js","three/addons/":"https://unpkg.com/three@0.164.1/examples/jsm/"}}</script>
+<script type="module">
+const output=document.querySelector('#result');
+try{
+ const {verifyWorldGeometry}=await import('./world-geometry.browser.mjs');
+ const result=await verifyWorldGeometry();
+ output.textContent='PASS · '+result.checks+' assertions\n'+JSON.stringify(result,null,2);
+}catch(err){output.textContent='FAIL\n'+err.stack;throw err;}
+</script></html>

@@ -268,6 +268,13 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+    #graphics-panel { position:fixed; right:max(12px,env(safe-area-inset-right)); bottom:max(14px,env(safe-area-inset-bottom)); z-index:39; color:#fff4eb; font-size:12px; border-radius:11px; border:1px solid #b8a48c66; background:#201c1bf0; padding:7px 10px; max-width:60vw; }
+    #graphics-panel summary { cursor:pointer; min-height:24px; line-height:24px; }
+    #graphics-panel label { display:flex; justify-content:space-between; gap:10px; align-items:center; margin:8px 0; }
+    #graphics-panel select { font:inherit; color:inherit; background:#38302a; border:1px solid #7b7065; border-radius:4px; padding:4px; }
+    #graphics-panel input[type=checkbox] { accent-color:#e9a064; }
+    #graphics-panel small { display:block; line-height:1.4; max-width:24ch; color:#d2c5ba; }
+    #graphics-panel summary:focus-visible,#graphics-panel select:focus-visible { outline:2px solid #ffce91; outline-offset:2px; }
     .hidden {
       display: none !important;
     }
@@ -347,6 +354,16 @@
     </svg>
     <p>Portrait Mode Only</p>
   </div>
+
+  <details id="graphics-panel">
+    <summary>Graphics · <span id="quality-label">Auto</span></summary>
+    <label for="quality-tier">Quality <select id="quality-tier"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
+    <label for="quality-grade">Tone curve <select id="quality-grade"><option value="aces">ACES</option><option value="agx">AgX</option></select></label>
+    <label for="quality-governor">Adaptive resolution <input id="quality-governor" type="checkbox" checked></label>
+    <label for="quality-calm">Reduce lens effects <input id="quality-calm" type="checkbox"></label>
+    <label for="quality-haptics">XR stride vibration <input id="quality-haptics" type="checkbox"></label>
+    <small id="quality-notice">VR uses direct stereo rendering.</small>
+  </details>
 
   <div id="opening-overlay">
     <div class="opening-actions">

@@ -216,55 +216,205 @@ function buildSpruceArchetype(variant) {
   };
 }
 
-/**
- * Rounded leafy pastoral broadleaf tree for Sunlit Meadow distant treeline
- * (soft billowing green crown with spherical proxy normals).
- */
-function buildMeadowBroadleafArchetype() {
-  const rand = createPRNG(606);
-  const trunkCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.2, 0),
-    new THREE.Vector3(0.14, 2.2, -0.08),
-    new THREE.Vector3(-0.08, 4.8, 0.12),
-    new THREE.Vector3(0.05, 6.8, 0.04),
-  ]);
-  const trunk = buildTaperedSplineTube(
-    trunkCurve,
-    9,
-    7,
-    (t) => THREE.MathUtils.lerp(0.36, 0.12, Math.pow(t, 0.7)),
-    4
-  );
+// Four meadow species/ages, not copies of a narrow trunk with disconnected
+// alpha-card bushes. Each crown is a single closed radial surface, with a
+// different silhouette, several primary scaffold limbs and secondary forks.
+const MEADOW_TREE_FORMS = [
+  { h: 8.6, cx: -.12, cy: 6.0, cz: .15, rx: 3.35, ry: 2.65, rz: 3.00,
+    trunk: .39, fork: .43, branches: 6, asym: .10, flare: .90, lean: -.36 },
+  { h: 11.0, cx: .24, cy: 7.5, cz: -.12, rx: 2.40, ry: 3.40, rz: 2.55,
+    trunk: .31, fork: .44, branches: 6, asym: .09, flare: .34, lean: .28 },
+  { h: 7.5, cx: -.66, cy: 5.2, cz: .27, rx: 3.65, ry: 2.13, rz: 2.55,
+    trunk: .41, fork: .38, branches: 5, asym: .18, flare: .91, lean: -.58 },
+  { h: 9.5, cx: .48, cy: 6.5, cz: -.28, rx: 2.65, ry: 3.02, rz: 2.85,
+    trunk: .35, fork: .40, branches: 7, asym: .13, flare: .64, lean: .52 },
+];
+const BROADLEAF_VARIANTS = MEADOW_TREE_FORMS.length;
 
-  // Soft rounded crown assembled from clustered leafy puffs around 5 lobes
-  const canopyParts = [];
-  const lobes = [
-    { x: 0.0, y: 7.4, z: 0.0, r: 2.9 },
-    { x: 1.6, y: 6.2, z: 0.8, r: 2.2 },
-    { x: -1.5, y: 6.3, z: 0.9, r: 2.3 },
-    { x: 0.6, y: 6.0, z: -1.6, r: 2.2 },
-    { x: -1.1, y: 5.8, z: -1.3, r: 2.0 },
-  ];
-  for (let l = 0; l < lobes.length; l++) {
-    const lb = lobes[l];
-    for (let c = 0; c < 6; c++) {
-      const ang = (c / 6) * Math.PI * 2 + l * 0.7;
-      const card = new THREE.PlaneGeometry(lb.r * 1.45, lb.r * 1.35, 1, 1);
-      card.rotateX((rand() - 0.5) * 0.75);
-      card.rotateY(ang);
-      card.rotateZ((rand() - 0.5) * 0.45);
-      card.translate(
-        lb.x + (rand() - 0.5) * 0.45,
-        lb.y + (rand() - 0.5) * 0.45,
-        lb.z + (rand() - 0.5) * 0.45
-      );
-      canopyParts.push(card);
+// Local tile of overlapping leaves, no transparent background. This is a
+// foliage skin, not the cutout bush asset (which only covers several twigs).
+function makeMeadowCrownMaterial(source) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const rand = createPRNG(12878);
+  ctx.fillStyle = '#45532c'; ctx.fillRect(0,0,256,256);
+  for (let j=0;j<2700;j++) {
+    const x=rand()*256,y=rand()*256,a=rand()*Math.PI*2;
+    const r=3.7+rand()*5.3,w=r*(.30+rand()*.26);
+    const g=74+rand()*96;
+    ctx.fillStyle=`rgb(${Math.round(g*.83)},${Math.round(g)},${Math.round(g*.56)})`;
+    // Wrap all leaves crossing a tile edge, preserving a seamless atlas.
+    for (const dx of [-256,0,256]) for (const dy of [-256,0,256]) {
+      if (x+dx < -12 || x+dx >268 || y+dy< -12 || y+dy>268) continue;
+      ctx.save();ctx.translate(x+dx,y+dy);ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(0,-r);
+      ctx.bezierCurveTo(w,-r*.72,w*1.4,r*.47,0,r);
+      ctx.bezierCurveTo(-w*1.2,r*.65,-w,-r*.74,0,-r);
+      ctx.fill();
+      if(j%4===0) {
+        ctx.strokeStyle='rgba(198,191,140,.20)';ctx.lineWidth=.52;
+        ctx.beginPath();ctx.moveTo(0,-r*.88);ctx.lineTo(0,r*.6);ctx.stroke();
+      }
+      ctx.restore();
     }
   }
-  const canopy = safeMerge(canopyParts);
-  transferSphericalNormals(canopy, 6.5, 0.9, 0.86);
+  const map=new THREE.CanvasTexture(canvas);
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.anisotropy=source.map?.anisotropy || 4;
+  const material=new THREE.MeshStandardMaterial({
+    name:'Meadow broadleaf canopy', map, vertexColors:true, side:THREE.FrontSide,
+    color:0xffffff,roughness:.91,metalness:0,
+    envMap:source.envMap,envMapIntensity:(source.envMapIntensity || .36)*1.13,
+  });
+  return material;
+}
 
-  return { trunk, canopy };
+function buildMeadowBroadleafArchetype(variant) {
+  const form=MEADOW_TREE_FORMS[variant], rand=createPRNG(606+variant*2309);
+  const center=new THREE.Vector3(form.cx,form.cy,form.cz);
+  const trunkCurve=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0,-.24,0),
+    new THREE.Vector3(form.lean*.22,form.h*.20,-.08),
+    new THREE.Vector3(form.lean*.6,form.h*.39,form.cz*.38),
+    new THREE.Vector3(form.cx,form.cy-.30,form.cz),
+    new THREE.Vector3(form.cx+.24,form.cy+1.12,form.cz-.10),
+  ]);
+  const trunkParts=[buildTaperedSplineTube(trunkCurve,10,8,
+    t=>THREE.MathUtils.lerp(form.trunk,.065,Math.pow(t,.80)),4)];
+  // A radial envelope of *overlapping*, branch-centered ellipsoid clusters.
+  // In the direction of each lobe there is a large separate silhouette hump;
+  // the shared interior hub fills the seams. Unlike five offset alpha cards,
+  // every direction from the crown hub has one connected solid interval.
+  const lobes=[], primary=[];
+  const hub=.57;
+  const addLobe=(x,y,z,rx,ry,rz)=>{
+    lobes.push({x,y,z,rx,ry,rz});
+  };
+  const n=form.branches;
+  for(let i=0;i<n;i++){
+    const a=i/n*Math.PI*2+variant*.63+(rand()-.5)*.51;
+    // Wide trees juxtapose low spreading scaffold lobes and upper shoulders;
+    // upright species stagger their limbs in height to break the column outline.
+    const y=(i%2? .25:-.22)+(rand()-.5)*.32;
+    const reach=(.55+rand()*.21)*(form.flare*.4+.63);
+    const x=Math.cos(a)*reach,z=Math.sin(a)*reach;
+    const r=.43+rand()*.17;
+    addLobe(x,y,z,r*(.92+rand()*.21),r*(.84+rand()*.27),r*(.88+rand()*.27));
+    primary.push({x,y,z,a});
+  }
+  addLobe(.08,.62,-.05,.48,.61,.50);
+  addLobe(-.38,.44,.24,.45,.50,.43);
+  addLobe(.31,.47,.31,.42,.48,.41);
+  // Smaller clustered volumes break up the large silhouettes. Their centers
+  // are close to existing lobes and they meet the shared near envelope.
+  for(let i=0;i<primary.length;i++){
+    const l=primary[i],a=l.a+.57;
+    addLobe(l.x*.82+Math.cos(a)*.20,l.y+.31,l.z*.82+Math.sin(a)*.20,.28+rand()*.13,.32+rand()*.13,.29+rand()*.12);
+  }
+  const smoothMax=(a,b,k)=>{
+    const h=Math.max(k-Math.abs(a-b),0)/k;
+    return Math.max(a,b)+h*h*k*.25;
+  };
+  function crownPoint(d,factor=1) {
+    // Solve positive radial exit of each ellipsoid. The farthest contiguous
+    // exit determines the surface, with small smooth blending at lobe seams.
+    let r=hub;
+    for(const l of lobes){
+      const x=d.x/l.rx,y=d.y/l.ry,z=d.z/l.rz;
+      const qx=l.x/l.rx,qy=l.y/l.ry,qz=l.z/l.rz;
+      const a=x*x+y*y+z*z,b=x*qx+y*qy+z*qz,c=qx*qx+qy*qy+qz*qz-1;
+      const v=b*b-a*c;
+      if(v>0){
+        const entry=(b-Math.sqrt(v))/a,exit=(b+Math.sqrt(v))/a;
+        if(entry<=r+.11 && exit>0)r=smoothMax(r,exit,.12);
+      }
+    }
+    r*=1.0+form.asym*(d.x*.46-d.z*.37+d.y*.13);
+    // Fine foliage bunches, not arbitrary white-noise displacement.
+    r+=.044*Math.sin(d.x*16+d.y*11+variant)*Math.cos(d.z*18-d.y*9);
+    r+=.026*Math.sin(d.x*31+d.z*26)*Math.cos(d.y*27+variant);
+    return new THREE.Vector3(center.x+d.x*form.rx*r*factor,
+      center.y+d.y*form.ry*r*factor,center.z+d.z*form.rz*r*factor);
+  }
+
+  for(let j=0;j<form.branches;j++){
+    // Every limb base is sampled from the parent trunk centerline. The full
+    // tube collar overlaps solid trunk volume, and its end lies inside crown.
+    const start=trunkCurve.getPointAt(.47+(j%3)*.071+(rand()-.5)*.035);
+    const l=primary[j];
+    const dir=new THREE.Vector3(l.x,l.y,l.z).normalize(),dx=dir.x,dz=dir.z;
+    const end=crownPoint(dir,.80);
+    const mid=start.clone().lerp(end,.53);
+    mid.y-=.30*form.flare;
+    const branchCurve=new THREE.CatmullRomCurve3([start,start.clone().lerp(mid,.45),
+      mid,end]);
+    const radius=form.trunk*(.46+rand()*.13);
+    trunkParts.push(buildTaperedSplineTube(branchCurve,5,5,
+      t=>THREE.MathUtils.lerp(radius,.025,Math.pow(t,.85)),0));
+    if(j%2===0){
+      const fork=branchCurve.getPointAt(.57);
+      const forkDir=dir.clone().add(new THREE.Vector3(-dz*.38,.42,dx*.38)).normalize();
+      const forkTip=crownPoint(forkDir,.83);
+      const forkMid=fork.clone().lerp(forkTip,.56);
+      const forkCurve=new THREE.CatmullRomCurve3([fork,forkMid,forkTip]);
+      trunkParts.push(buildTaperedSplineTube(forkCurve,3,4,
+        t=>THREE.MathUtils.lerp(radius*.57,.019,t),0));
+    }
+  }
+
+  const az=32, lat=16, cols=az+1, positions=[],uvs=[],colors=[];
+  // One pole at each end and seam-sharing indices: a single closed crown.
+  // UV repeats follow the crown surface so leaf scale stays small at large sizes.
+  const append=(d,u,v)=>{
+    const p=crownPoint(d); positions.push(p.x,p.y,p.z);
+    uvs.push(u*4,v*2);
+    const depth=Math.hypot((p.x-center.x)/form.rx,(p.y-center.y)/form.ry,(p.z-center.z)/form.rz);
+    const patch=Math.sin(p.x*2.9+p.z*1.7+variant)*Math.cos(p.y*2.1);
+    const k=.65+.19*(d.y*.5+.5)+.19*Math.min(1,depth)+.095*patch;
+    colors.push(k*.97,k,k*.92);
+  };
+  append(new THREE.Vector3(0,1,0),.5,1);
+  for(let iy=1;iy<lat;iy++){
+    const phi=iy/lat*Math.PI, yy=Math.cos(phi), r=Math.sin(phi);
+    for(let ix=0;ix<cols;ix++){
+      const theta=ix/az*Math.PI*2;
+      append(new THREE.Vector3(r*Math.cos(theta),yy,r*Math.sin(theta)),ix/az,1-iy/lat);
+    }
+  }
+  const bottom=positions.length/3; append(new THREE.Vector3(0,-1,0),.5,0);
+  function lodIndex(azStep,latStep) {
+    const indices=[],row=(iy,ix)=>1+(iy-1)*cols+ix;
+    for(let ix=0;ix<az;ix+=azStep){
+      indices.push(0,row(latStep,ix+azStep),row(latStep,ix));
+      for(let iy=latStep;iy<lat-latStep;iy+=latStep){
+        const a=row(iy,ix),b=row(iy,ix+azStep),c=row(iy+latStep,ix),d=row(iy+latStep,ix+azStep);
+        indices.push(a,b,c,b,d,c);
+      }
+      const a=row(lat-latStep,ix),b=row(lat-latStep,ix+azStep);
+      indices.push(a,b,bottom);
+    }
+    return new THREE.Uint16BufferAttribute(indices,1);
+  }
+  const canopy=new THREE.BufferGeometry();
+  canopy.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  canopy.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  canopy.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  canopy.userData.lodIndexes=[lodIndex(2,2),lodIndex(1,2),lodIndex(1,1)];
+  canopy.setIndex(canopy.userData.lodIndexes[2]);
+  canopy.computeVertexNormals();
+  const normals=canopy.attributes.normal;
+  // UV seam duplicates must share the same normal, especially in grazing light.
+  const nm=new THREE.Vector3(),tmp=new THREE.Vector3();
+  for(let iy=0;iy<lat-1;iy++){
+    const a=1+iy*cols,b=a+az;
+    nm.fromBufferAttribute(normals,a).add(tmp.fromBufferAttribute(normals,b)).normalize();
+    normals.setXYZ(a,nm.x,nm.y,nm.z);normals.setXYZ(b,nm.x,nm.y,nm.z);
+  }
+  canopy.computeBoundingSphere();
+  return {trunk:safeMerge(trunkParts),canopy};
 }
 
 function buildFernArchetype(variant) {
@@ -434,6 +584,116 @@ function buildWoodlandBushArchetype(variant) {
   return transferSphericalNormals(geo, 0.35, 1.0, 0.80);
 }
 
+// A distant tree uses two fixed, crossed views of the *same generated archetype*.
+// Baking locally from its UVs & alpha cutout preserves each species' negative space;
+// no external atlas, camera-facing rotation, per-eye update, or extra render target.
+function bakeTreeViews(tree, trunkMat, leafMat, imageCache) {
+  const width = 128, height = 256, atlasW = width * 2;
+  const rgba = new Uint8Array(atlasW * height * 4);
+  const depth = new Float32Array(atlasW * height).fill(-Infinity);
+  const parts = [[tree.trunk, trunkMat], [tree.canopy, leafMat]];
+  const box = new THREE.Box3();
+  for (const [g] of parts) { g.computeBoundingBox(); box.union(g.boundingBox); }
+  const radius = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z)) * 1.035;
+  const floor = box.min.y - 0.12, top = box.max.y + 0.12;
+  function pixels(tex) {
+    if (!tex || !tex.image?.getContext) return null;
+    if (!imageCache.has(tex)) {
+      const c = tex.image;
+      imageCache.set(tex, c.getContext('2d').getImageData(0, 0, c.width, c.height));
+    }
+    return imageCache.get(tex);
+  }
+  const wrap = n => n - Math.floor(n);
+  function texel(img, u, v) {
+    return (Math.floor(wrap(1-v) * img.height) * img.width + Math.floor(wrap(u) * img.width)) * 4;
+  }
+  for (const [g, mat] of parts) {
+    const col = pixels(mat.map), mask = pixels(mat.alphaMap), leaf = g === tree.canopy;
+    const { position: p, uv, normal: n, color: vc } = g.attributes;
+    const idx = g.index?.array, count = idx ? idx.length : p.count;
+    for (let view = 0; view < 2; view++) {
+      const xs = new Float32Array(p.count), ys = new Float32Array(p.count), zs = new Float32Array(p.count);
+      for (let k = 0; k < p.count; k++) {
+        xs[k] = ((view ? -p.getZ(k) : p.getX(k)) / (radius * 2) + .5) * width;
+        ys[k] = (p.getY(k) - floor) / (top - floor) * height;
+        zs[k] = view ? p.getX(k) : p.getZ(k);
+      }
+      for (let t = 0; t < count; t += 3) {
+        const a = idx ? idx[t] : t, b = idx ? idx[t+1] : t+1, c = idx ? idx[t+2] : t+2;
+        const bx = xs[b]-xs[a], by = ys[b]-ys[a], cx = xs[c]-xs[a], cy = ys[c]-ys[a];
+        const det = bx*cy - by*cx;
+        if (Math.abs(det) < .0001) continue;
+        const x0 = Math.max(0, Math.floor(Math.min(xs[a],xs[b],xs[c]))), x1 = Math.min(width-1, Math.ceil(Math.max(xs[a],xs[b],xs[c])));
+        const y0 = Math.max(0, Math.floor(Math.min(ys[a],ys[b],ys[c]))), y1 = Math.min(height-1, Math.ceil(Math.max(ys[a],ys[b],ys[c])));
+        const shade = .91 + .12 * (n.getY(a)+n.getY(b)+n.getY(c))/3;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const dx = x+.5-xs[a], dy = y+.5-ys[a];
+          const wb = (dx*cy-dy*cx)/det, wc = (bx*dy-by*dx)/det, wa = 1-wb-wc;
+          if (wa < 0 || wb < 0 || wc < 0) continue;
+          const i = y*atlasW + view*width + x, z = wa*zs[a]+wb*zs[b]+wc*zs[c];
+          if (z < depth[i]) continue;
+          const u = wa*uv.getX(a)+wb*uv.getX(b)+wc*uv.getX(c), v = wa*uv.getY(a)+wb*uv.getY(b)+wc*uv.getY(c);
+          const ci = col ? texel(col,u,v) : 0;
+          const alpha = (mask ? mask.data[texel(mask,u,v)+1]/255 : 1) * (col ? col.data[ci+3]/255 : 1);
+          if (alpha < Math.max(.01,mat.alphaTest)) continue;
+          depth[i]=z;
+          // Canopy tint comes from instanceColor, while bark retains its warmer hue.
+          const vr=vc?Math.sqrt(Math.max(0,wa*vc.getX(a)+wb*vc.getX(b)+wc*vc.getX(c))):1;
+          const vg=vc?Math.sqrt(Math.max(0,wa*vc.getY(a)+wb*vc.getY(b)+wc*vc.getY(c))):1;
+          const vb=vc?Math.sqrt(Math.max(0,wa*vc.getZ(a)+wb*vc.getZ(b)+wc*vc.getZ(c))):1;
+          rgba[i*4]   = Math.min(255,(col?.data[ci]   ?? (leaf ? 100:135)) * shade * vr * (leaf ? 1:1.17));
+          rgba[i*4+1] = Math.min(255,(col?.data[ci+1] ?? (leaf ? 125:95))  * shade * vg * (leaf ? 1:.86));
+          rgba[i*4+2] = Math.min(255,(col?.data[ci+2] ?? (leaf ? 80:64))   * shade * vb * (leaf ? 1:.78));
+          rgba[i*4+3] = 255;
+        }
+      }
+    }
+  }
+  // Bleed edge RGB into transparent texels so mip filtering does not introduce a black outline.
+  const copy = rgba.slice();
+  for (let y=1;y<height-1;y++) for (let x=1;x<atlasW-1;x++) {
+    const k=(y*atlasW+x)*4;
+    if (copy[k+3]) continue;
+    for (const d of [-4,4,-4*atlasW,4*atlasW]) if (copy[k+d+3]) {
+      rgba[k]=copy[k+d]; rgba[k+1]=copy[k+d+1]; rgba[k+2]=copy[k+d+2]; break;
+    }
+  }
+  const map = new THREE.DataTexture(rgba,atlasW,height);
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.generateMipmaps=true;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.magFilter=THREE.LinearFilter;
+  map.needsUpdate=true;
+  const material=new THREE.MeshLambertMaterial({map,alphaTest:.24});
+  material.name='infrun-tree-impostor';
+  const pos=[], norm=[], uv=[], faces=[];
+  for (let view=0;view<2;view++) for(let face=0;face<2;face++) {
+    const start=pos.length/3;
+    for(const [side,y,v] of [[-1,floor,0],[1,floor,0],[1,top,1],[-1,top,1]]) {
+      pos.push(view?0:side*radius,y,view?-side*radius:0);
+      // Same proxy lighting on both sides, independent of the eye/face.
+      norm.push(view?0:side*.28,.96,view?-side*.28:0);
+      uv.push((view+(side+1)*.5)*.5,v);
+    }
+    for(const n of face?[2,1,0,3,2,0]:[0,1,2,0,2,3]) faces.push(start+n);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('normal',new THREE.Float32BufferAttribute(norm,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(faces);
+  return {geo,material};
+}
+
+const TREE_NEAR = [40,60,88,120];
+const TURF_RANGE = [36,53,74,94];
+const TURF_DENSITY = [.70,.84,.94,1];
+const smoothCoverage = (d, inner, outer) => 1 - smoothstep(inner, outer, d);
+function shellDistance(pos, mesh) {
+  const bs = mesh.boundingSphere;
+  return bs ? Math.max(0, pos.distanceTo(bs.center) - bs.radius) : Infinity;
+}
 const CAPS = {
   sprucePerVariant: 16,
   broadleaf: 14,
@@ -470,10 +730,10 @@ const SPRUCE_TINTS = [
 ];
 
 const BROADLEAF_TINTS = [
-  new THREE.Color('#8ab35c'),
-  new THREE.Color('#7ca652'),
-  new THREE.Color('#98be68'),
-  new THREE.Color('#83ad58'),
+  new THREE.Color('#b9cda1'),
+  new THREE.Color('#a3ba83'),
+  new THREE.Color('#c4cf93'),
+  new THREE.Color('#9cbe92'),
 ];
 
 const TRUNK_TINTS = [
@@ -526,7 +786,7 @@ function smoothstep(e0, e1, x) {
 
 /**
  * Pooled instanced foliage:
- * - 3 tapered-spline conifer archetypes + 1 rounded meadow broadleaf tree archetype
+ * - 3 tapered-spline conifers + 4 branched closed-crown meadow broadleaves
  * - Short ground-hugging continuous turf carpet (eliminates stiff "poked-into-dirt" weeds)
  * - Biome-appropriate grass suppression in rocky Barrens & Cliffside Gorge
  * - Color-grouped wildflower patches in Sunlit Meadow
@@ -540,13 +800,20 @@ export class FoliageManager {
     const spruceA = buildSpruceArchetype(0);
     const spruceB = buildSpruceArchetype(1);
     const spruceC = buildSpruceArchetype(2);
-    const broadleaf = buildMeadowBroadleafArchetype();
+    const broadleaves=MEADOW_TREE_FORMS.map((_,i)=>buildMeadowBroadleafArchetype(i));
+    this.meadowCrownMaterial=makeMeadowCrownMaterial(this.materials.woodlandBush);
+
+    const imageCache = new Map(); // disposable, shared across the seven bakes
+    this.treeViews=[spruceA,spruceB,spruceC,...broadleaves].map((tree,i) =>
+      bakeTreeViews(tree, this.materials.bark,i>=3 ? this.meadowCrownMaterial : this.materials.spruceFoliage, imageCache));
+    this.rank=2;
+    this.lastVisibilityS=-Infinity;
 
     this.geos = {
       spruceTrunks: [spruceA.trunk, spruceB.trunk, spruceC.trunk],
       spruceCanopies: [spruceA.canopy, spruceB.canopy, spruceC.canopy],
-      broadleafTrunk: broadleaf.trunk,
-      broadleafCanopy: broadleaf.canopy,
+      broadleafTrunks: broadleaves.map(t=>t.trunk),
+      broadleafCanopies: broadleaves.map(t=>t.canopy),
       ferns: [buildFernArchetype(0), buildFernArchetype(1)],
       shrubs: [buildWoodlandBushArchetype(0), buildWoodlandBushArchetype(1)],
       shortTurf: buildShortTurfGeometry(),
@@ -567,21 +834,35 @@ export class FoliageManager {
     m.count = 0;
     m.castShadow = castShadow;
     m.receiveShadow = receiveShadow;
-    m.frustumCulled = false;
+    m.frustumCulled = true;
+    m.visible = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(m);
     return m;
   }
 
+  _broadleafKey(part, variant) {return 'broadleaf'+part+(variant||'');}
+
+  _treePair(slot,variant) {
+    return variant<3 ? [slot['spruceTrunk'+variant],slot['spruceCanopy'+variant]]
+      : [slot[this._broadleafKey('Trunk',variant-3)],slot[this._broadleafKey('Canopy',variant-3)]];
+  }
+
   _createSlot() {
     return {
+      ...Object.fromEntries(this.treeViews.map(({geo,material},i) =>
+        ['treeView'+i,this._makeInstanced(geo,material,i>=3 ? CAPS.broadleaf : CAPS.sprucePerVariant,false,false)])),
       spruceTrunk0: this._makeInstanced(this.geos.spruceTrunks[0], this.materials.bark, CAPS.sprucePerVariant, true, true),
       spruceCanopy0: this._makeInstanced(this.geos.spruceCanopies[0], this.materials.spruceFoliage, CAPS.sprucePerVariant, false, true),
       spruceTrunk1: this._makeInstanced(this.geos.spruceTrunks[1], this.materials.bark, CAPS.sprucePerVariant, true, true),
       spruceCanopy1: this._makeInstanced(this.geos.spruceCanopies[1], this.materials.spruceFoliage, CAPS.sprucePerVariant, false, true),
       spruceTrunk2: this._makeInstanced(this.geos.spruceTrunks[2], this.materials.bark, CAPS.sprucePerVariant, true, true),
       spruceCanopy2: this._makeInstanced(this.geos.spruceCanopies[2], this.materials.spruceFoliage, CAPS.sprucePerVariant, false, true),
-      broadleafTrunk: this._makeInstanced(this.geos.broadleafTrunk, this.materials.bark, CAPS.broadleaf, true, true),
-      broadleafCanopy: this._makeInstanced(this.geos.broadleafCanopy, this.materials.woodlandBush, CAPS.broadleaf, false, true),
+      ...Object.fromEntries(this.geos.broadleafTrunks.flatMap((geo,i)=>[
+        [this._broadleafKey('Trunk',i),this._makeInstanced(geo,this.materials.bark,CAPS.broadleaf,true,true)],
+        [this._broadleafKey('Canopy',i),this._makeInstanced(this.geos.broadleafCanopies[i],
+          this.meadowCrownMaterial,CAPS.broadleaf,true,true)],
+      ])),
       fern0: this._makeInstanced(this.geos.ferns[0], this.materials.fern, CAPS.fernPerVariant, false, true),
       fern1: this._makeInstanced(this.geos.ferns[1], this.materials.fern, CAPS.fernPerVariant, false, true),
       shrub0: this._makeInstanced(this.geos.shrubs[0], this.materials.woodlandBush, CAPS.shrubPerVariant, false, true),
@@ -592,7 +873,9 @@ export class FoliageManager {
     };
   }
 
-  spawnChunk({ chunkIndex, startS, endS }) {
+  spawnChunk({ chunkIndex, startS, endS, seat }) {
+    const ground = seat || ((out,f,u,sink=0) => out.set(f.position.x + f.right.x*u,
+      f.position.y + this.trailSpline.getTerrainHeightOffset(f.s,u,f.biomeWeights) - sink, f.position.z + f.right.z*u));
     const slot = this.pool.pop();
     if (!slot) return;
     this.activeSlots.set(chunkIndex, slot);
@@ -604,6 +887,7 @@ export class FoliageManager {
 
     const nSpruce = [0, 0, 0];
     let nBroadleaf = 0;
+    const nBroadleafVariant = new Uint16Array(BROADLEAF_VARIANTS);
     const nFern = [0, 0];
     const nShrub = [0, 0];
     let nShortTurf = 0;
@@ -631,6 +915,9 @@ export class FoliageManager {
           vIdx = r < 0.46 ? 0 : r < 0.78 ? 1 : 2;
         }
       }
+      // Reserve the near forest verge for tall, clear trunks. The dense, low
+      // alpine crown still appears upslope, where it does not block the corridor.
+      if (vIdx === 2 && w.x > .55 && Math.abs(u) < 12) vIdx = u < 0 ? 0 : 1;
       if (nSpruce[vIdx] >= CAPS.sprucePerVariant) {
         vIdx = nSpruce.findIndex((c) => c < CAPS.sprucePerVariant);
         if (vIdx < 0) return false;
@@ -640,12 +927,7 @@ export class FoliageManager {
       if (frame.isBridge) return false;
       if (w.z > 0.25 && u > 5.2 && u < 13.8) return false;
 
-      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(
-        frame.position.x + frame.right.x * u,
-        y - 0.26,
-        frame.position.z + frame.right.z * u
-      );
+      ground(dummy.position, frame, u, 0.26);
       dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
       dummy.scale.set(sc * (0.88 + rand() * 0.24), sc, sc * (0.88 + rand() * 0.24));
       dummy.updateMatrix();
@@ -667,8 +949,7 @@ export class FoliageManager {
       const fIdx = rand() < 0.55 ? 0 : 1;
       if (nFern[fIdx] >= CAPS.fernPerVariant) return;
       if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
-      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
+      ground(dummy.position, frame, u, 0.05);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       dummy.scale.setScalar((0.70 + rand() * 0.52) * scaleBoost);
       dummy.updateMatrix();
@@ -683,8 +964,7 @@ export class FoliageManager {
       const sIdx = rand() < 0.52 ? 0 : 1;
       if (nShrub[sIdx] >= CAPS.shrubPerVariant) return;
       if (w.z > 0.25 && u > 5.2 && u < 13.8) return;
-      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
+      ground(dummy.position, frame, u, 0.06);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       dummy.scale.setScalar((0.75 + rand() * 0.80) * scaleBoost);
       dummy.updateMatrix();
@@ -713,29 +993,36 @@ export class FoliageManager {
       // In Sunlit Meadow, populate the distant horizon rim (19m..40m) with soft rounded broadleaf green trees!
       if (wMeadow > 0.45) {
         if (nBroadleaf < CAPS.broadleaf && rand() < 0.48) {
-          const u = side * (19.0 + rand() * 21.0);
+          // Groves on the rolling margins, with some gaps and solitary trees
+          // closer to the trail. Longitudinally coherent, never a repeated row.
+          const grove=.5+.5*Math.sin(s*.067+side*2.1);
+          const u = side * (15.5 + grove*5 + rand()*(17+grove*7));
           let tooClose = false;
           for (let j = 0; j < placedTrees.length; j++) {
             const ds = s - placedTrees[j].s;
             const du = u - placedTrees[j].u;
-            if (ds * ds + du * du < 28.0) {
+            if (ds * ds + du * du < 36.0) {
               tooClose = true;
               break;
             }
           }
           if (!tooClose) {
-            const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-            dummy.position.set(frame.position.x + frame.right.x * u, y - 0.25, frame.position.z + frame.right.z * u);
+            ground(dummy.position, frame, u, 0.25);
             dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-            const bSc = 0.85 + rand() * 0.65;
-            dummy.scale.set(bSc * (0.9 + rand() * 0.25), bSc, bSc * (0.9 + rand() * 0.25));
+            const bSc = .68 + rand() * .64;
+            const primaryForm=((chunkIndex% BROADLEAF_VARIANTS)+BROADLEAF_VARIANTS)%BROADLEAF_VARIANTS;
+            const secondForm=(primaryForm+1+Math.floor((chunkIndex*.61803398875%1)*3))%BROADLEAF_VARIANTS;
+            const species=rand()<.58?primaryForm:secondForm;
+            const h=bSc*(.92+rand()*.26);
+            dummy.scale.set(bSc*(.88+rand()*.31),h,bSc*(.87+rand()*.35));
             dummy.updateMatrix();
-            slot.broadleafTrunk.setMatrixAt(nBroadleaf, dummy.matrix);
-            slot.broadleafCanopy.setMatrixAt(nBroadleaf, dummy.matrix);
-            tmpColor.copy(BROADLEAF_TINTS[Math.floor(rand() * BROADLEAF_TINTS.length)]).multiplyScalar(0.92 + rand() * 0.16);
-            slot.broadleafCanopy.setColorAt(nBroadleaf, tmpColor);
-            tmpColor.copy(TRUNK_TINTS[Math.floor(rand() * TRUNK_TINTS.length)]);
-            slot.broadleafTrunk.setColorAt(nBroadleaf, tmpColor);
+            const [bTrunk,bLeaf]=this._treePair(slot,3+species);
+            const j=nBroadleafVariant[species]++;
+            bTrunk.setMatrixAt(j,dummy.matrix); bLeaf.setMatrixAt(j,dummy.matrix);
+            tmpColor.copy(BROADLEAF_TINTS[Math.floor(rand()*BROADLEAF_TINTS.length)]).multiplyScalar(.94+rand()*.24);
+            bLeaf.setColorAt(j,tmpColor);
+            tmpColor.copy(TRUNK_TINTS[Math.floor(rand()*TRUNK_TINTS.length)]);
+            bTrunk.setColorAt(j,tmpColor);
             nBroadleaf++;
             placedTrees.push({ s, u, side, sc: bSc });
           }
@@ -832,8 +1119,7 @@ export class FoliageManager {
         if (patchVal < -0.35) continue;
       }
 
-      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.06, frame.position.z + frame.right.z * u);
+      ground(dummy.position, frame, u, 0.06);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       // Taper turf height shorter right next to the dirt path for organic transition
       const edgeTaper = smoothstep(1.52, 2.4, Math.abs(u));
@@ -871,8 +1157,7 @@ export class FoliageManager {
       const u = side * (2.05 + Math.pow(rand(), 1.25) * (wMeadow > 0.3 ? 18.0 : 10.5));
       if (w.z > 0.25 && u > 5.2 && u < 13.8) continue;
 
-      const y = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-      dummy.position.set(frame.position.x + frame.right.x * u, y - 0.05, frame.position.z + frame.right.z * u);
+      ground(dummy.position, frame, u, 0.05);
       dummy.rotation.set((rand() - 0.5) * 0.10, rand() * Math.PI * 2, (rand() - 0.5) * 0.10);
       const sc = 0.62 + rand() * 0.55;
       dummy.scale.set(sc, sc * (0.72 + rand() * 0.45), sc);
@@ -892,8 +1177,7 @@ export class FoliageManager {
         const crimsonMask = Math.sin(s * 0.052 - u * 0.08 + 1.2);
         const sIdx = rand() < 0.52 ? 0 : 1;
         if (nShrub[sIdx] < CAPS.shrubPerVariant && !(w.z > 0.25 && u > 5.2 && u < 13.8)) {
-          const sy = frame.position.y + this.trailSpline.getTerrainHeightOffset(s, u, w);
-          dummy.position.set(frame.position.x + frame.right.x * u, sy - 0.06, frame.position.z + frame.right.z * u);
+          ground(dummy.position, frame, u, 0.06);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);
           dummy.scale.setScalar((0.68 + rand() * 0.65) * 0.88);
           dummy.updateMatrix();
@@ -932,8 +1216,7 @@ export class FoliageManager {
 
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge) continue;
-          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);
-          dummy.position.set(f.position.x + f.right.x * fu, y - 0.04, f.position.z + f.right.z * fu);
+          ground(dummy.position, f, fu, 0.04);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);
           const fSc = 0.58 + rand() * 0.52;
           dummy.scale.set(fSc, fSc * (0.85 + rand() * 0.50), fSc);
@@ -959,8 +1242,7 @@ export class FoliageManager {
           if (Math.abs(fu) < 1.75) continue;
           const f = this.trailSpline.getFrameAt(fs);
           if (f.isBridge || (f.biomeWeights.z > 0.25 && fu > 2.8 && fu < 16.5)) continue;
-          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(fs, fu, f.biomeWeights);
-          dummy.position.set(f.position.x + f.right.x * fu, y - 0.04, f.position.z + f.right.z * fu);
+          ground(dummy.position, f, fu, 0.04);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);
           const fSc = 0.50 + rand() * 0.45;
           dummy.scale.set(fSc, fSc * (0.85 + rand() * 0.45), fSc);
@@ -976,8 +1258,10 @@ export class FoliageManager {
       trunks[v].count = nSpruce[v];
       canopies[v].count = nSpruce[v];
     }
-    slot.broadleafTrunk.count = nBroadleaf;
-    slot.broadleafCanopy.count = nBroadleaf;
+    for(let v=0;v<BROADLEAF_VARIANTS;v++){
+      const [trunk,leaf]=this._treePair(slot,3+v);
+      trunk.count=leaf.count=nBroadleafVariant[v];
+    }
     for (let v = 0; v < 2; v++) {
       ferns[v].count = nFern[v];
       shrubs[v].count = nShrub[v];
@@ -986,10 +1270,67 @@ export class FoliageManager {
     slot.grass.count = nGrass;
     slot.flowers.count = nFlowers;
 
+    // Reverse order: shrinking the near prefix grows the matching far suffix
+    // without remapping matrices or rendering a duplicate tree in stereo.
+    for (let v=0;v<this.treeViews.length;v++) {
+      const [,source]=this._treePair(slot,v);
+      const proxy=slot['treeView'+v]; proxy.count = source.count;
+      for (let i=0;i<source.count;i++) {
+        source.getMatrixAt(source.count-i-1,dummy.matrix); proxy.setMatrixAt(i,dummy.matrix);
+        source.getColorAt(source.count-i-1,tmpColor); proxy.setColorAt(i,tmpColor);
+      }
+    }
+    this.lastVisibilityS = -Infinity;
     for (const key of Object.keys(slot)) {
+      const m = slot[key];
+      m.userData.fullCount = m.count;
+      if (m.count) {
+        m.computeBoundingSphere();
+        m.boundingSphere.radius += 1; // conservative for wind displacement after instance transforms
+      }
+      if (key.startsWith('treeView')) m.count = 0;
       slot[key].instanceMatrix.needsUpdate = true;
       if (slot[key].instanceColor) slot[key].instanceColor.needsUpdate = true;
       slot[key].visible = slot[key].count > 0;
+    }
+  }
+
+  setQuality(profile) {
+    this.rank=THREE.MathUtils.clamp(Math.round(profile?.rank ?? 2),0,3);
+    this.lastVisibilityS=-Infinity;
+    // The first N complete blades remain spatially dispersed (deterministic seeds).
+    this.geos.shortTurf.setDrawRange(0,15*[10,17,25,32][this.rank]);
+    for(const geo of this.geos.broadleafCanopies)
+      geo.setIndex(geo.userData.lodIndexes[Math.min(2,this.rank)]);
+    this.geos.grass.setDrawRange(0,15*[8,13,18,22][this.rank]);
+  }
+
+  updateVisibility(playerS) {
+    if (Math.abs(playerS-this.lastVisibilityS)<.75) return;
+    this.lastVisibilityS=playerS;
+    const p=this.trailSpline.getFrameAt(playerS).position;
+    const near=TREE_NEAR[this.rank], groundRange=TURF_RANGE[this.rank];
+    for (const slot of this.activeSlots.values()) {
+      for (let v=0;v<this.treeViews.length;v++) {
+        const [trunk,leaf]=this._treePair(slot,v);
+        const far=slot['treeView'+v], n=trunk.userData.fullCount;
+        const d=shellDistance(p,trunk);
+        const broad=v>=3;
+        const start=broad?[31,48,78,110][this.rank]:near;
+        trunk.count=leaf.count=Math.round(n*smoothCoverage(d,start,start+28));
+        if(broad)leaf.castShadow=this.rank>=1||d<24;
+        far.count=n-trunk.count;
+        trunk.visible=leaf.visible=trunk.count>0;
+        far.visible=far.count>0;
+      }
+      for (const key of ['shortTurf','grass','flowers','fern0','fern1','shrub0','shrub1']) {
+        const m=slot[key], d=shellDistance(p,m);
+        const range=groundRange*(key==='shortTurf'?.83:key==='flowers'?1.30:1);
+        const density=key==='grass'||key==='shortTurf'?TURF_DENSITY[this.rank]:1;
+        const weight=smoothCoverage(d,range*.34,range);
+        m.count=Math.round(m.userData.fullCount*density*weight);
+        m.visible=m.count>0;
+      }
     }
   }
 

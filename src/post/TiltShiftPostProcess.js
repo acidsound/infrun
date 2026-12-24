@@ -1,16 +1,23 @@
 import * as THREE from 'three';
+import { IndirectLightPass, ExposureMeter } from './IndirectLightPass.js';
+import { ShaftVisibilityPass } from './ShaftVisibilityPass.js';
 
 /**
  * Optimized single-pass post-processing:
  * 1. Depth-Aware Scheimpflug Tilt-Shift with Far-Field CoC Clamping (preserves distant mountain silhouettes)
  * 2. Subtle Aerial Perspective Depth Haze (depth reads via atmosphere rather than heavy far blur)
  * 3. Silhouette-safe 6-tap Optical Highlight Bloom
- * 4. REAL 12-step Depth-Occluded Tyndall crepuscular sunbeams + dust shimmer
+ * 4. Fractional sky coverage and cone-integrated crepuscular visibility + dust shimmer
  * 5. ACES Filmic tone mapping + gritty natural grading + soft vignette + light film grain
  */
 export class TiltShiftPostProcess {
   constructor(renderer, width, height) {
     this.renderer = renderer;
+    this.indirect = new IndirectLightPass();
+    this.meter = new ExposureMeter();
+    this.shafts = new ShaftVisibilityPass();
+    this.shaftsActive = false;
+    this.rank = 1;
     const dpr = renderer.getPixelRatio();
     const w = Math.max(1, Math.floor(width * dpr));
     const h = Math.max(1, Math.floor(height * dpr));
@@ -36,10 +43,13 @@ export class TiltShiftPostProcess {
     this._camFwd = new THREE.Vector3();
 
     this.material = new THREE.ShaderMaterial({
+      toneMapped: false,
       depthTest: false,
       depthWrite: false,
       uniforms: {
         tColor: { value: this.rt.texture },
+        indirectTex: {value:null}, exposureTex: {value:null}, indirectSize: {value:new THREE.Vector2(1,1)},
+        uRank:{value:1}, uAgX:{value:false}, uCalm:{value:false}, toneMappingExposure:{value:1.0},
         tDepth: { value: depthTexture },
         uTexelSize: { value: new THREE.Vector2(1 / w, 1 / h) },
         uCameraNear: { value: 0.1 },
@@ -47,6 +57,7 @@ export class TiltShiftPostProcess {
         uTime: { value: 0.0 },
         uSunScreenPos: { value: new THREE.Vector2(0.5, 0.55) },
         uSunVisibility: { value: 1.0 },
+        tShaftField: { value: this.shafts.texture },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -56,7 +67,11 @@ export class TiltShiftPostProcess {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform sampler2D tColor;
+        #include <tonemapping_pars_fragment>
+        uniform sampler2D tColor, indirectTex, exposureTex,tShaftField;
+        uniform vec2 indirectSize;
+        uniform int uRank;
+        uniform bool uAgX, uCalm;
         uniform sampler2D tDepth;
         uniform vec2 uTexelSize;
         uniform float uCameraNear;
@@ -179,22 +194,38 @@ export class TiltShiftPostProcess {
           return mix(aaCol, gauss8, silhouetteSoft);
         }
 
+        // Bilateral four-tap upsample. Use geometry depth at the actual low-res texel
+        // centres, not a blurred mask that darkens the sky around a moving runner.
+        vec4 localLighting(vec2 uv,float depth) {
+          vec2 p=uv*indirectSize-0.5, base=floor(p), f=fract(p);
+          vec4 sum=vec4(0.);float weights=0.;
+          for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+            vec2 o=vec2(float(x),float(y));
+            vec2 q=clamp((base+o+0.5)/indirectSize,vec2(0.),vec2(1.));
+            vec2 b=mix(1.-f,f,o);
+            float dz=abs(linearizeDepth(texture2D(tDepth,q).r)-depth);
+            float w=b.x*b.y*exp(-dz/(0.05+0.012*depth));
+            sum+=texture2D(indirectTex,q)*w;weights+=w;
+          }
+          return weights>0.005?sum/weights:vec4(0.,0.,0.,1.);
+        }
         void main() {
           float centerRawDepth = texture2D(tDepth, vUv).r;
           float centerDepth = linearizeDepth(centerRawDepth);
-          float isSky = step(0.9985, centerRawDepth);
+          float isSky = step(0.999999, centerRawDepth);
           float centerCoC = computeCoC(centerDepth, vUv) * (1.0 - isSky * 0.72);
 
           // 1. Fast 12-Tap Depth-Aware Tilt-Shift Bokeh (clamped far radius preserves vista detail)
           vec3 accum = sampleSoftAA(tColor, tDepth, vUv, uTexelSize, centerDepth);
           float totalWeight = 1.0;
 
-          if (centerCoC > 0.018) {
-            float maxRadius = centerCoC * 7.8;
+          if (uRank >= 2 && !uCalm && centerCoC > 0.018) {
+            float maxRadius = centerCoC * (uRank == 3 ? 4.0 : 2.5);
             const float GOLDEN_ANGLE = 2.39996323;
             for (int i = 1; i <= 12; i++) {
+              if (uRank == 2 && i > 5) break;
               float fi = float(i);
-              float r = sqrt(fi / 12.0) * maxRadius;
+              float r = sqrt(fi / (uRank == 3 ? 12.0 : 5.0)) * maxRadius;
               float theta = fi * GOLDEN_ANGLE;
               vec2 offset = vec2(cos(theta), sin(theta)) * r * uTexelSize;
               vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
@@ -207,6 +238,10 @@ export class TiltShiftPostProcess {
             }
           }
           vec3 col = accum / totalWeight;
+          if(uRank >= 2 && centerDepth < 85.0) {
+            vec4 lighting=localLighting(vUv,centerDepth);
+            col=col*lighting.a + min(vec3(0.10),lighting.rgb) * clamp(col*2.0,vec3(0.03),vec3(1.0));
+          }
 
           // 1b. Subtle Aerial Perspective Depth Haze (separates midground trees from distant ridges naturally)
           if (isSky < 0.5) {
@@ -221,34 +256,22 @@ export class TiltShiftPostProcess {
           // 2. Silhouette-safe 6-Tap Optical Highlight Bloom (prevents bright sky from washing out dark foreground silhouettes)
           vec3 bloom = vec3(0.0);
           for (int i = 0; i < 6; i++) {
-            float a = float(i) * 1.04719755;
+            if(uRank==1 && i>=3)break;
+            float a = float(i) * (uRank==1 ? 2.0943951 : 1.04719755);
             vec2 bUv = clamp(vUv + vec2(cos(a), sin(a)) * 16.0 * uTexelSize, vec2(0.001), vec2(0.999));
             vec3 bCol = texture2D(tColor, bUv).rgb;
             float bLuma = dot(bCol, vec3(0.299, 0.587, 0.114));
             bloom += bCol * smoothstep(1.25, 2.8, bLuma);
           }
           float bloomDepthMask = mix(0.28, 1.0, smoothstep(2.5, 18.0, centerDepth));
-          col += min((bloom / 6.0) * 0.14 * bloomDepthMask, vec3(0.32));
+          col += min((bloom / (uRank == 1 ? 3.0 : 6.0)) * 0.085 * bloomDepthMask, vec3(0.32));
 
           // 3. REAL Distance-Aware Depth-Occluded Tyndall Effect
           // Scattering scales with physical air depth between camera and pixel so foreground trees & runner stay crisp dark silhouettes!
           if (uSunVisibility > 0.01) {
-            vec2 rayStep = (uSunScreenPos - vUv) / 12.0;
-            float jitter = hash12(vUv * 512.0 + fract(uTime) * 37.0) * 0.8;
-            vec2 rayUv = vUv + rayStep * jitter;
-            float tyndall = 0.0;
-            float decay = 1.0;
-
-            for (int i = 0; i < 12; i++) {
-              rayUv += rayStep;
-              if (rayUv.x >= 0.0 && rayUv.x <= 1.0 && rayUv.y >= 0.0 && rayUv.y <= 1.0) {
-                float rawD = texture2D(tDepth, rayUv).r;
-                float skyOpen = step(0.9985, rawD);
-                tyndall += skyOpen * decay * 0.085;
-              }
-              decay *= 0.88;
-            }
-
+            // Visibility has already been integrated over an area, not thresholded
+            // from eight widely spaced nearest depth fetches per output pixel.
+            float tyndall = texture2D(tShaftField,vUv).r;
             float airDepth = smoothstep(4.0, 36.0, centerDepth);
             float skyDamp = mix(airDepth, 0.06, isSky);
             float sunDist = length(vUv - uSunScreenPos);
@@ -260,21 +283,22 @@ export class TiltShiftPostProcess {
 
           // 4. ACES Filmic tone mapping (slightly calmer sky exposure so blue sky & clouds stay rich)
           float exposure = mix(1.04, 0.88, isSky);
-          col = acesFilmic(col * exposure);
-          col = pow(col, vec3(1.0 / 2.2));
+          if (uRank >= 2) exposure *= exp2(texture2D(exposureTex,vec2(0.5)).r);
+          col = uAgX ? AgXToneMapping(col * exposure) : acesFilmic(col * exposure);
+          col = mix(1.055*pow(max(col,vec3(0.0)),vec3(1.0/2.4))-0.055,12.92*col,lessThanEqual(col,vec3(0.0031308)));
 
           float luma = dot(col, vec3(0.299, 0.587, 0.114));
           col = mix(vec3(luma), col, 0.90);
-          col = smoothstep(0.005, 0.995, col);
+          // Preserve shadow separation instead of crushing the lower quarter with a second S-curve.
 
           // Soft photographic vignette
           vec2 d = vUv - vec2(0.5);
-          float vig = 1.0 - dot(d, d) * 0.66;
+          float vig = 1.0 - dot(d, d) * 0.30;
           col *= clamp(vig, 0.72, 1.0);
 
           // Light animated silver-halide film grain
           float grain = (hash12(vUv * 950.0 + fract(uTime * 17.3) * 100.0) - 0.5) * 0.024;
-          col += grain * (1.12 - luma * 0.48);
+          if (uRank == 3 && !uCalm) col += grain * 0.33 * (1.0 - luma * 0.48);
 
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }
@@ -283,6 +307,16 @@ export class TiltShiftPostProcess {
 
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
     this.postScene.add(quad);
+  }
+
+  setQuality(profile, options = {}) {
+    this.rank=profile.rank;
+    this.material.uniforms.uRank.value=profile.rank;
+    this.material.uniforms.uAgX.value=options.grade==='agx';
+    this.material.uniforms.uCalm.value=!!options.calm;
+    this.meter.initial=true;
+    if (profile.rank<2) this.indirect.rt.setSize(1,1);
+    if (profile.rank===0) {this.shaftsActive=false;this.shafts.release();}
   }
 
   setSize(width, height) {
@@ -317,6 +351,16 @@ export class TiltShiftPostProcess {
     this.renderer.setRenderTarget(this.rt);
     this.renderer.render(scene, camera);
 
+    this.shaftsActive=this.material.uniforms.uSunVisibility.value>0.01;
+    if(this.shaftsActive) {
+      this.shafts.render(this.renderer,this.rt,this.rank,this.material.uniforms.uSunScreenPos.value);
+    }
+    if (this.rank>=2) {
+      this.indirect.render(this.renderer,this.rt,camera,this.rank,sunDir);
+      this.material.uniforms.indirectTex.value=this.indirect.rt.texture;
+      this.material.uniforms.indirectSize.value.set(this.indirect.rt.width,this.indirect.rt.height);
+      this.material.uniforms.exposureTex.value=this.meter.update(this.renderer,this.rt,elapsed);
+    }
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.postScene, this.postCamera);
   }

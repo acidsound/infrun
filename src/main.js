@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { TrailIrradiance } from './render/TrailIrradiance.js';
+import { TrailShadows } from './render/TrailShadows.js';
 import { CONFIG } from './config.js';
+import { PROFILES, selectInitialTier, sceneProfile, isTier, GpuTimer, FrameBudget } from './render/QualityProfiles.js';
 import { sharedUniforms, updateSharedUniforms } from './shaders/SharedUniforms.js';
 import { PhysicalSunsetSky } from './shaders/PhysicalSunsetSky.js';
 import { createPBRMaterials } from './materials/PBRMaterials.js';
@@ -45,13 +48,25 @@ const inputAudio = document.getElementById('input-audio');
 const statsMetricsEl = document.getElementById('stats-metrics');
 const zoneNameEl = document.getElementById('zone-name');
 
+// Desktop quality is a preference; immersive rendering always owns its framebuffer.
+const pref = name => { try { return localStorage.getItem('infrun.graphics.'+name); } catch { return null; } };
+const save = (name,value) => { try { localStorage.setItem('infrun.graphics.'+name,String(value)); } catch {} };
+const params = new URLSearchParams(location.search);
+let requested = PROFILES[selectInitialTier({search:location.search,saved:pref('quality'),coarse:matchMedia('(pointer: coarse)').matches})];
+const gradeParam=params.get('grade')||pref('grade');
+let grade=gradeParam==='agx'?'agx':'aces';
+let adaptive=params.has('adaptive')?params.get('adaptive')!=='0':pref('adaptive')!=='false';
+let calm=pref('calm')===null ? matchMedia('(prefers-reduced-motion: reduce)').matches : pref('calm')==='true';
+const budget=new FrameBudget();
+let activeProfile=requested, directColor=false;
+
 // 1. Renderer & Scene
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.0));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, requested.dpr));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping; // Handled in TiltShiftPostProcess on desktop
@@ -59,9 +74,12 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.xr.enabled = true;
 if (typeof renderer.xr.setFramebufferScaleFactor === 'function') {
-  renderer.xr.setFramebufferScaleFactor(1.15);
+  renderer.xr.setFramebufferScaleFactor(requested.xrScale);
 }
 
+const gpuTimer=new GpuTimer(renderer.getContext());
+const hasHDR=renderer.extensions.has('EXT_color_buffer_float');
+renderer.info.autoReset=false;
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2('#bf8d60', 0.0085);
 
@@ -78,11 +96,12 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  tiltShiftPost.setSize(window.innerWidth, window.innerHeight);
+  sizePost();
 });
 
 // 2. Physical Sky, PMREM Environment Map & Gritty Lovingly Lit Golden-Hour Lighting
 const physicalSky = new PhysicalSunsetSky();
+physicalSky.setQuality?.(requested);
 const envMap = physicalSky.bakeEnvironment(renderer);
 scene.environment = envMap;
 scene.add(physicalSky.mesh);
@@ -95,7 +114,7 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 95;
-const shadowExtent = 34;
+let shadowExtent = 34;
 sunLight.shadow.camera.left = -shadowExtent;
 sunLight.shadow.camera.right = shadowExtent;
 sunLight.shadow.camera.top = shadowExtent;
@@ -104,9 +123,11 @@ sunLight.shadow.bias = -0.0004;
 sunLight.shadow.normalBias = 0.03;
 scene.add(sunLight);
 scene.add(sunLight.target);
+const trailShadows=new TrailShadows(scene,sunLight);
+const trailIrradiance=new TrailIrradiance(scene,sharedUniforms.uSunDir.value);
 
 // 3. PBR World Subsystems
-const materials = createPBRMaterials(envMap);
+const materials = createPBRMaterials(envMap,renderer);
 const trailSpline = new TrailSpline();
 const foliageManager = new FoliageManager(scene, trailSpline, materials);
 const landmarksManager = new LandmarksManager(scene, trailSpline, materials);
@@ -148,6 +169,60 @@ const locomotion = new LocomotionController(cameraRig, camera, trailSpline, rend
 const vrGlanceHUD = new VRGlanceHUD(cameraRig, renderer);
 const xrAtmosphere = new XRAtmosphereParity(scene);
 const shareCard = new ShareCardGenerator();
+
+const tierControl=document.getElementById('quality-tier'), gradeControl=document.getElementById('quality-grade');
+const adaptControl=document.getElementById('quality-governor'), calmControl=document.getElementById('quality-calm');
+const qualityLabel=document.getElementById('quality-label'), notice=document.getElementById('quality-notice');
+function sizePost() {
+  if (!directColor) tiltShiftPost.setSize(window.innerWidth,window.innerHeight);
+  else tiltShiftPost.rt.setSize(1,1); // Do not keep a second retina framebuffer in direct stereo.
+}
+function resizeDesktop(){
+  const dpr=Math.min(devicePixelRatio||1,requested.dpr)*(adaptive?budget.scale:1);
+  renderer.setPixelRatio(dpr); sizePost();
+}
+function applySceneQuality(immersive=false) {
+  const p=sceneProfile(requested,immersive);
+  activeProfile=p;
+  directColor=immersive || p.rank===0 || !hasHDR;
+  // Shared flag is consumed by custom sky, vista and water shaders for direct display encoding.
+  sharedUniforms.uIsXR.value=directColor?1:0;
+  const dual=p.rank===3 && !immersive;
+  const mapSize=Math.min(dual?2048:p.shadowSize,renderer.capabilities.maxTextureSize);
+  if(sunLight.shadow.mapSize.x!==mapSize){
+    sunLight.shadow.mapSize.set(mapSize,mapSize);sunLight.shadow.map?.dispose();sunLight.shadow.map=null;
+  }
+  shadowExtent=[23,29,34,38][p.rank];
+  Object.assign(sunLight.shadow.camera,{left:-shadowExtent,right:shadowExtent,top:shadowExtent,bottom:-shadowExtent});
+  sunLight.shadow.camera.updateProjectionMatrix();
+  for(const obj of [materials,physicalSky,vistaRidges,foliageManager,landmarksManager,terrainManager,soundscape]) obj.setQuality?.(p);
+  trailShadows.setEnabled(dual);
+  atmosphereParticles.particles.geometry.setDrawRange(0,p.particles);
+  tiltShiftPost.setQuality(p,{grade,calm});
+  if(!immersive){resizeDesktop();renderer.xr.setFramebufferScaleFactor?.(requested.xrScale);}
+  else{sizePost();renderer.xr.setFoveation?.(requested.foveation);}
+  tierControl.value=requested.id;gradeControl.value=grade;
+  gradeControl.disabled=directColor;calmControl.disabled=directColor;adaptControl.disabled=immersive;
+  adaptControl.checked=adaptive;calmControl.checked=calm;qualityLabel.textContent=tierControl.selectedOptions[0].textContent;
+  notice.textContent=immersive?'Direct stereo; no screen-space or lens effects.':
+    !hasHDR?'HDR targets unavailable; using direct rendering.':directColor?'Direct MSAA; no desktop post-processing.':'VR uses direct stereo and at most Medium scene detail.';
+}
+function setTier(id,persist=true){
+  if(!isTier(id))return false;
+  requested=PROFILES[id];budget.reset();if(persist)save('quality',id);
+  applySceneQuality(renderer.xr.isPresenting);return true;
+}
+document.getElementById('quality-haptics').addEventListener('change',e=>locomotion.setHapticsEnabled?.(e.target.checked));
+tierControl.addEventListener('change',()=>setTier(tierControl.value));
+gradeControl.addEventListener('change',()=>{grade=gradeControl.value;save('grade',grade);tiltShiftPost.setQuality(activeProfile,{grade,calm});});
+adaptControl.addEventListener('change',()=>{adaptive=adaptControl.checked;save('adaptive',adaptive);budget.reset();if(!renderer.xr.isPresenting)resizeDesktop();});
+calmControl.addEventListener('change',()=>{calm=calmControl.checked;save('calm',calm);tiltShiftPost.setQuality(activeProfile,{grade,calm});});
+document.getElementById('graphics-panel').addEventListener('keydown',e=>e.stopPropagation());
+document.getElementById('graphics-panel').addEventListener('pointerdown',e=>e.stopPropagation());
+document.addEventListener('visibilitychange',()=>{budget.count=0;budget.fast=0;budget.slow=0;});
+renderer.xr.addEventListener('sessionstart',()=>{budget.reset();applySceneQuality(true);});
+renderer.xr.addEventListener('sessionend',()=>{budget.reset();applySceneQuality(false);});
+applySceneQuality();
 
 // Start inside the trail with full terrain & forest chunks already behind the player (zero void edge!)
 const START_S = 36;
@@ -415,7 +490,9 @@ const debugState = {
   pacerLoaded: false,
   pacerBounds: pacerCharacter.bounds,
   zoneName: 'Spruce Forest',
-  warpToZone,
+  warpToZone, setQuality: id=>setTier(id,false),
+  graphics: { tier:requested.id, sceneTier:activeProfile.id, gpuMs:null, frameP90Ms:null,
+    calls:0, triangles:0, pipeline:'', drawingWidth:0, drawingHeight:0 },
 };
 window.__INFRUN_DEBUG__ = debugState;
 
@@ -454,6 +531,7 @@ const meadowSunCol = new THREE.Color('#fff2d2');
 
 renderer.setAnimationLoop(() => {
   const now = performance.now() * 0.001;
+  const frameMs=(now-lastTime)*1000;
   const dt = Math.min(0.05, Math.max(0.001, now - lastTime));
   lastTime = now;
   elapsed += dt;
@@ -475,7 +553,7 @@ renderer.setAnimationLoop(() => {
     forestFogColor.b * w.x + ridgeFogColor.b * w.y + creekFogColor.b * w.z + barrensFogColor.b * wB + gorgeFogColor.b * wG + meadowFogColor.b * wM
   );
   const isXR = renderer.xr.isPresenting;
-  sharedUniforms.uIsXR.value = isXR ? 1.0 : 0.0;
+  sharedUniforms.uIsXR.value = directColor ? 1.0 : 0.0;
   // In WebXR, slightly raise exponential fog density to match desktop's fog + post-process aerial haze
   scene.fog.density = sharedUniforms.uHazeDensity.value * (isXR ? 0.96 : 0.78);
 
@@ -487,15 +565,15 @@ renderer.setAnimationLoop(() => {
   sunLight.color.lerpColors(duskSunCol, meadowSunCol, mSmooth);
   sunLight.intensity = THREE.MathUtils.lerp(2.95, 3.28, mSmooth);
 
-  // Texel-snapped directional shadow frustum following player
+  trailIrradiance.update(w);
+  // Stabilized light-space texture coordinates; Ultra uses blended near/far coverage.
   const sunDir = sharedUniforms.uSunDir.value;
-  const texelSize = (shadowExtent * 2) / 2048;
-  const snapX = Math.round(locoState.worldPos.x / texelSize) * texelSize;
-  const snapZ = Math.round(locoState.worldPos.z / texelSize) * texelSize;
-  sunLight.target.position.set(snapX, locoState.worldPos.y, snapZ - 10);
-  sunLight.position.copy(sunLight.target.position).addScaledVector(sunDir, 55);
+  trailShadows.update(camera,sunDir,locoState.worldPos,shadowExtent,pacerCharacter._model);
 
   terrainManager.update(locoState.s);
+  foliageManager.updateVisibility?.(locoState.s,activeProfile);
+  landmarksManager.updateVisibility?.(locoState.s,activeProfile);
+  terrainManager.updateVisibility?.(locoState.s,activeProfile);
   atmosphereParticles.update();
   migratoryBirds.update(elapsed, locoState.worldPos);
   meadowWindmill.update(dt, locoState.s);
@@ -520,6 +598,7 @@ renderer.setAnimationLoop(() => {
 
   soundscape.update(dt, {
     speed: locoState.speed,
+    camera, pacerPosition:pacerCharacter.group.position, trailSpline, trailS:locoState.s,
     windStrength: sharedUniforms.uWindStrength.value,
     biomeWeights: locoState.biomeWeights,
   });
@@ -565,7 +644,13 @@ renderer.setAnimationLoop(() => {
   debugState.mobileMotionEnabled = locoState.mobileMotionEnabled;
   debugState.lookMode = locoState.lookMode;
 
-  if (isXR) {
+  renderer.info.reset();
+  if (!isXR && !document.hidden && budget.observe(frameMs,requested.scaleFloor,gpuTimer.ms,adaptive)) resizeDesktop();
+  gpuTimer.begin();
+  // Only High/Ultra, local wet geometry and desktop HDR can enable this capture.
+  if (!directColor) renderer.toneMapping = THREE.NoToneMapping;
+  debugState.graphics.waterReflection = materials.updateWaterReflection(renderer,scene,camera,terrainManager,locoState.s);
+  if (directColor) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     // Calibrated to match desktop TiltShiftPostProcess ACES exposure & gritty filmic dynamic range
     renderer.toneMappingExposure = THREE.MathUtils.lerp(0.96, 1.04, sharedUniforms.uMeadowWeight.value);
@@ -574,6 +659,16 @@ renderer.setAnimationLoop(() => {
     renderer.toneMapping = THREE.NoToneMapping;
     tiltShiftPost.render(scene, camera, elapsed, sharedUniforms.uSunDir.value);
   }
+
+  gpuTimer.end();
+  const g=debugState.graphics;
+  g.tier=requested.id;g.sceneTier=activeProfile.id;g.gpuMs=gpuTimer.ms;g.frameP90Ms=budget.p90;
+  g.pipeline=isXR?'xr-direct':directColor?'direct':activeProfile.rank>=2?'hdr-indirect':'hdr';
+  g.calls=renderer.info.render.calls;g.triangles=renderer.info.render.triangles;
+  g.dpr=renderer.getPixelRatio();g.drawingWidth=canvas.width;g.drawingHeight=canvas.height;
+  g.scale=budget.scale;g.qualityRank=activeProfile.rank;g.shadowSize=sunLight.shadow.mapSize.x;
+  g.shadowCascades=trailShadows.enabled?2:1;g.farShadowSize=trailShadows.enabled?trailShadows.far.shadow.mapSize.x:0;
+  g.postPasses=directColor?0:(activeProfile.rank>=2?3:1)+(tiltShiftPost.shaftsActive?2:0);g.adaptive=adaptive;g.grade=directColor?'direct':grade;
 
   if (pendingSnapshot) {
     pendingSnapshot = false;

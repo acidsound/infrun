@@ -175,11 +175,26 @@ export class SoundscapeEngine {
 
     this._nextNoteTime = 0;
     this._timerId = null;
+    this._enableRequest = 0;
 
     this._speedNorm = 0;
     this._beatPulse = 0;
     this._bassEnergy = 0;
     this._stepSideToggle = 1;
+
+    // Share one spatializer across all events from the single moving pacer.
+    this._audioRank = 0;
+    this._ear = new THREE.Vector3();
+    this._source = new THREE.Vector3();
+    this._relative = new THREE.Vector3();
+    this._sample = new THREE.Vector3();
+    this._inverseHead = new THREE.Quaternion();
+    this._nextSpatialAt = -1;
+    this._nextOcclusionAt = -1;
+    this._nextNatureAt = -1;
+    this._riverSource = new THREE.Vector3();
+    this._riverRelative = new THREE.Vector3();
+    this._blocked = 0;
 
     this._customAudioEl = null;
     this._customSource = null;
@@ -192,18 +207,29 @@ export class SoundscapeEngine {
 
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = 0;
-    this.masterGain.connect(this.ctx.destination);
+    // Leave headroom for overlapping footsteps, ambience and the music tail.
+    // A compressor reduces short peaks, not a true brick-wall limiter.
+    this._peakGuard = this.ctx.createDynamicsCompressor();
+    this._peakGuard.threshold.value = -6;
+    this._peakGuard.knee.value = 6;
+    this._peakGuard.ratio.value = 10;
+    this._peakGuard.attack.value = 0.003;
+    this._peakGuard.release.value = 0.14;
+    this.masterGain.connect(this._peakGuard).connect(this.ctx.destination);
 
     // Music master bus with transition low-pass filter for silky crossfades between themes
     this.musicBus = this.ctx.createGain();
-    this.musicBus.gain.value = this.musicEnabled && !this.customAudioActive ? 0.78 : 0.0;
+    this.musicBus.gain.value = 0.78; // Existing theme-transition envelope.
 
     this.transitionFilter = this.ctx.createBiquadFilter();
     this.transitionFilter.type = 'lowpass';
     this.transitionFilter.frequency.value = 18000;
     this.transitionFilter.Q.value = 1.1;
 
-    this.musicBus.connect(this.transitionFilter).connect(this.masterGain);
+    // A scheduled theme sweep must never undo a user's music mute.
+    this._proceduralGate = this.ctx.createGain();
+    this._proceduralGate.gain.value = this.musicEnabled && !this.customAudioActive ? 1 : 0;
+    this.musicBus.connect(this.transitionFilter).connect(this._proceduralGate).connect(this.masterGain);
 
     this.padSidechainBus = this.ctx.createGain();
     this.padSidechainBus.gain.value = 1.0;
@@ -220,12 +246,20 @@ export class SoundscapeEngine {
     this.footstepBus = this.ctx.createGain();
     this.footstepBus.gain.value = 0.95;
     this.footstepBus.connect(this.masterGain);
+    // Keep the bridge (wood) sound unchanged. Color the existing dirt sample
+    // by the visible loose/soft ground; no new footsteps are synthesized.
+    this._dirtStepEQ = this.ctx.createBiquadFilter();
+    this._dirtStepEQ.type = 'highshelf';
+    this._dirtStepEQ.frequency.value = 1650;
+    this._dirtStepEQ.gain.value = 0;
+    this._dirtStepEQ.connect(this.footstepBus);
 
     // Nature ambience bus
     this.natureBus = this.ctx.createGain();
     this.natureBus.gain.value = 0.55;
     this.natureBus.connect(this.masterGain);
 
+    this._setupPacerRoute();
     this._satCurve = makeSaturationCurve(22);
     this._buildNoiseBuffer();
     this._setupNatureLayers();
@@ -305,8 +339,22 @@ export class SoundscapeEngine {
     creekFilter.Q.value = 1.2;
     this._creekGain = this.ctx.createGain();
     this._creekGain.gain.value = 0.0;
-    creekSrc.connect(creekFilter).connect(this._creekGain).connect(this.natureBus);
-    creekSrc.start();
+    const ctx = this.ctx;
+    this._riverPanner = ctx.createPanner?.() || ctx.createStereoPanner?.() || ctx.createGain();
+    this._riverNative3d = 'distanceModel' in this._riverPanner;
+    if (this._riverNative3d) {
+      this._riverPanner.distanceModel = 'inverse';
+      this._riverPanner.refDistance = 8;
+      this._riverPanner.maxDistance = 64;
+      this._riverPanner.rolloffFactor = 0.3;
+    }
+    this._riverDistance = ctx.createGain();
+    creekSrc.connect(creekFilter).connect(this._creekGain).connect(this._riverPanner)
+      .connect(this._riverDistance).connect(this.natureBus);
+    this._selectSpatialModel();
+    // Different read heads over the existing shared sample prevent synchronized
+    // wind/river texture. Wind remains a diffuse, listener-centered bed.
+    creekSrc.start(0, Math.min(0.73, Math.max(0, this._noiseBuffer.duration - 0.01)));
   }
 
   isEnabled() {
@@ -367,9 +415,11 @@ export class SoundscapeEngine {
 
   async setEnabled(flag, fadeTimeSec = 0.08) {
     this._ensureContext();
-    if (this.ctx.state === 'suspended') {
+    const request = ++this._enableRequest;
+    if (flag && this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
+    if (request !== this._enableRequest) return;
     this.enabled = flag;
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
@@ -382,16 +432,31 @@ export class SoundscapeEngine {
         this.transitionFilter.frequency.setValueAtTime(750, now);
         this.transitionFilter.frequency.exponentialRampToValueAtTime(18000, now + 1.8);
       }
-      if (!this._timerId) {
-        this._nextNoteTime = this.ctx.currentTime + 0.05;
-        this._timerId = setInterval(() => this._scheduler(), 25);
-      }
       if (this.musicEnabled && this.customAudioActive && this._customAudioEl) {
         this._customAudioEl.play().catch(() => {});
       }
     } else if (this._customAudioEl) {
       this._customAudioEl.pause();
     }
+    this._syncScheduler();
+  }
+
+  _syncScheduler() {
+    const shouldRun = this.enabled && this.musicEnabled && !this.customAudioActive;
+    if (!shouldRun) {
+      if (this._timerId !== null) clearInterval(this._timerId);
+      this._timerId = null;
+      this._beatPulse = this._bassEnergy = 0;
+    } else if (this._timerId === null) {
+      this._nextNoteTime = this.ctx.currentTime + 0.05;
+      this._timerId = setInterval(() => this._scheduler(), 25);
+    }
+  }
+
+  _setMusicGate(active) {
+    const now = this.ctx.currentTime;
+    this._proceduralGate.gain.cancelScheduledValues(now);
+    this._proceduralGate.gain.setTargetAtTime(active ? 1 : 0, now, 0.12);
   }
 
   toggleMusic() {
@@ -409,9 +474,9 @@ export class SoundscapeEngine {
         if (flag && this.enabled) this._customAudioEl.play().catch(() => {});
         else this._customAudioEl.pause();
       }
-    } else {
-      this.musicBus.gain.setTargetAtTime(flag ? 0.78 : 0.0, now, 0.12);
     }
+    this._setMusicGate(flag && !this.customAudioActive);
+    this._syncScheduler();
   }
 
   async loadCustomAudioFile(file) {
@@ -430,8 +495,9 @@ export class SoundscapeEngine {
     this._customAudioEl.src = URL.createObjectURL(file);
     this.customAudioActive = true;
     const now = this.ctx.currentTime;
-    this.musicBus.gain.setTargetAtTime(0.0, now, 0.25);
+    this._setMusicGate(false);
     this.customBus.gain.setTargetAtTime(this.musicEnabled ? 0.85 : 0.0, now, 0.25);
+    this._syncScheduler();
 
     if (!this.enabled) {
       await this.setEnabled(true);
@@ -446,13 +512,24 @@ export class SoundscapeEngine {
     if (this._customAudioEl) this._customAudioEl.pause();
     const now = this.ctx.currentTime;
     this.customBus.gain.setTargetAtTime(0.0, now, 0.25);
-    this.musicBus.gain.setTargetAtTime(this.musicEnabled ? 0.78 : 0.0, now, 0.25);
+    this._setMusicGate(this.musicEnabled);
+    this._syncScheduler();
   }
 
   _scheduler() {
-    if (!this.enabled || !this.ctx) return;
+    if (!this.enabled || !this.musicEnabled || this.customAudioActive ||
+      !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
     const secPer16th = 60 / this.bpm / 4;
-    while (this._nextNoteTime < this.ctx.currentTime + 0.14) {
+    if (!Number.isFinite(secPer16th) || secPer16th <= 0) return;
+    // Background-tab throttling or a suspended context can make the next
+    // event stale. Re-anchor the existing sequence instead of playing a
+    // backlog of missed notes/automation all at once.
+    if (!Number.isFinite(this._nextNoteTime) || this._nextNoteTime < now) {
+      this._nextNoteTime = now + 0.05;
+    }
+    // Fixed work budget even at an invalidly high caller-provided tempo.
+    for (let n = 0; n < 8 && this._nextNoteTime < now + 0.14; n++) {
       this._scheduleStep(this._stepIndex, this._nextNoteTime);
       this._nextNoteTime += secPer16th;
       this._stepIndex = (this._stepIndex + 1) % 16;
@@ -788,7 +865,7 @@ export class SoundscapeEngine {
     this._stepSideToggle *= -1;
     const panner = this.ctx.createStereoPanner();
     panner.pan.value = this._stepSideToggle * 0.16;
-    panner.connect(this.footstepBus);
+    panner.connect(surfaceType === 'wood' ? this.footstepBus : this._dirtStepEQ);
 
     const thudOsc = this.ctx.createOscillator();
     const thudGain = this.ctx.createGain();
@@ -823,14 +900,121 @@ export class SoundscapeEngine {
     scuffSrc.start(now, Math.random() * 0.8, 0.11);
   }
 
-  _computePan(targetPos, playerPos, playerForward) {
-    if (!targetPos || !playerPos || !playerForward) return 0;
-    const dx = targetPos.x - playerPos.x;
-    const dz = targetPos.z - playerPos.z;
-    const rightX = -playerForward.z;
-    const rightZ = playerForward.x;
-    const len = Math.hypot(dx, dz) || 1;
-    return THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / len, -0.85, 0.85);
+  setQuality(profile) {
+    this._audioRank = THREE.MathUtils.clamp(profile?.rank ?? 0, 0, 3);
+    this._nextSpatialAt = this._nextOcclusionAt = this._nextNatureAt = -1;
+    this._blocked = 0;
+    if (!this._pacerPanner) return;
+    this._selectSpatialModel();
+    if (this._audioRank >= 2) this._ensureReflectionReturn();
+    else if (this._reflectionSend) this._reflectionSend.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+  }
+
+  _setupPacerRoute() {
+    const ctx = this.ctx;
+    this._pacerEQ = ctx.createBiquadFilter();
+    this._pacerEQ.type = 'lowpass';
+    this._pacerEQ.frequency.value = Math.min(18000, ctx.sampleRate * 0.47);
+    this._pacerEQ.Q.value = 0.707;
+    // Default AudioListener stays at the origin facing -Z. Transform into
+    // head space instead of changing the listener for other buses or apps.
+    this._pacerPanner = ctx.createPanner?.() || ctx.createStereoPanner?.() || ctx.createGain();
+    this._native3d = 'distanceModel' in this._pacerPanner;
+    if (this._native3d) {
+      this._pacerPanner.distanceModel = 'inverse';
+      this._pacerPanner.refDistance = 4;
+      this._pacerPanner.maxDistance = 80;
+      this._pacerPanner.rolloffFactor = 0.58;
+    }
+    this._distanceGain = ctx.createGain(); // attenuation only when native 3D is unavailable
+    this._pacerEQ.connect(this._pacerPanner).connect(this._distanceGain).connect(this.footstepBus);
+    this._beckonLevel = ctx.createGain();
+    this._beckonLevel.gain.value = this.natureBus.gain.value / this.footstepBus.gain.value;
+    this._beckonLevel.connect(this._pacerEQ);
+    this._selectSpatialModel();
+    if (this._audioRank >= 2) this._ensureReflectionReturn();
+  }
+
+  _selectSpatialModel() {
+    for (const [node, native3d, hrtf] of [
+      [this._pacerPanner, this._native3d, this._audioRank >= 1],
+      [this._riverPanner, this._riverNative3d, this._audioRank >= 2],
+    ]) {
+      if (!native3d || !node) continue;
+      try {
+        node.panningModel = hrtf ? 'HRTF' : 'equalpower';
+      } catch {
+        // Older implementations may expose a PannerNode but no HRTF dataset.
+        node.panningModel = 'equalpower';
+      }
+    }
+  }
+
+  _ensureReflectionReturn() {
+    // Sparse early reflections of the existing footstep signal. Not a new
+    // source or a measured convolution IR. The custom music stays dry.
+    if (this._reflectionSend) return;
+    const ctx = this.ctx;
+    const send = this._reflectionSend = ctx.createGain();
+    send.gain.value = 0;
+    const absorb = ctx.createBiquadFilter();
+    absorb.type = 'lowpass'; absorb.frequency.value = 2850; absorb.Q.value = 0.58;
+    const first = ctx.createDelay(0.2), second = ctx.createDelay(0.2);
+    first.delayTime.value = 0.043; second.delayTime.value = 0.071;
+    const firstLevel = ctx.createGain(), secondLevel = ctx.createGain(), feedback = ctx.createGain();
+    firstLevel.gain.value = 0.54; secondLevel.gain.value = 0.29; feedback.gain.value = 0.17;
+    this.footstepBus.connect(send).connect(absorb).connect(first);
+    first.connect(firstLevel).connect(this.masterGain);
+    first.connect(second).connect(secondLevel).connect(this.masterGain);
+    second.connect(feedback).connect(absorb);
+  }
+
+  _updatePacerRoute(now, state) {
+    if (!state?.camera || !state.pacerPosition || !this._pacerEQ || now < this._nextSpatialAt) return;
+    this._nextSpatialAt = now + 1 / 30;
+    state.camera.getWorldPosition(this._ear);
+    state.camera.getWorldQuaternion(this._inverseHead).invert();
+    this._source.copy(state.pacerPosition);
+    this._source.y += 0.30; // one emitter near the runner's feet
+    this._relative.subVectors(this._source, this._ear).applyQuaternion(this._inverseHead);
+    const { x, y, z } = this._relative;
+    const d = Math.hypot(x, y, z);
+    const pan = this._pacerPanner;
+    if (this._native3d) {
+      if (pan.positionX) {
+        pan.positionX.setTargetAtTime(x, now, 0.018);
+        pan.positionY.setTargetAtTime(y, now, 0.018);
+        pan.positionZ.setTargetAtTime(z, now, 0.018);
+      } else {
+        pan.setPosition(x, y, z);
+      }
+    } else {
+      pan.pan?.setTargetAtTime(x / Math.max(0.01, Math.hypot(x, z)), now, 0.018);
+      const inverseDistance = 4 / (4 + 0.58 * (Math.min(80, Math.max(4, d)) - 4));
+      this._distanceGain.gain.setTargetAtTime(inverseDistance, now, 0.05);
+    }
+
+    if (now < this._nextOcclusionAt) return;
+    this._nextOcclusionAt = now + 0.20;
+    this._blocked = 0;
+    // Bound terrain queries; the spline projector's local search covers this
+    // distance. These checks model ground/bridge obstructions, not trees.
+    if (this._audioRank >= 2 && d > 2 && d <= 22 && state.trailSpline?.getTerrainHeightAt) {
+      const count = this._audioRank === 3 ? 6 : 3;
+      for (let i = 1; i <= count; i++) {
+        this._sample.lerpVectors(this._ear, this._source, i / (count + 1));
+        const terrainY = state.trailSpline.getTerrainHeightAt(this._sample, state.trailS || 0);
+        this._blocked = Math.max(this._blocked, THREE.MathUtils.clamp((terrainY - this._sample.y) / 0.5, 0, 1));
+      }
+    }
+    const upper = Math.min(18000, this.ctx.sampleRate * 0.47);
+    const open = Math.min(upper, this._audioRank < 2 ? upper : Math.max(5500, upper - d * 95));
+    this._pacerEQ.frequency.setTargetAtTime(open * Math.pow(1250 / open, this._blocked), now, 0.08);
+    if (this._reflectionSend) {
+      const w = state.biomeWeights || {};
+      const mix = THREE.MathUtils.clamp((w.gorge || 0) * 0.26 + (w.z || 0) * 0.065, 0, 0.26);
+      this._reflectionSend.gain.setTargetAtTime(this._audioRank >= 2 ? mix : 0, now, 0.25);
+    }
   }
 
   triggerPacerStep(pacerPos, playerPos, playerForward) {
@@ -843,35 +1027,29 @@ export class SoundscapeEngine {
     filter.type = 'bandpass';
     filter.frequency.value = 780;
 
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.value = this._computePan(pacerPos, playerPos, playerForward);
-
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.065, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
 
-    src.connect(filter).connect(panner).connect(gain).connect(this.footstepBus);
+    src.connect(filter).connect(gain).connect(this._pacerEQ);
     src.start(now, Math.random() * 0.8, 0.08);
   }
 
   triggerPacerBeckon(pacerPos, playerPos, playerForward) {
     if (!this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
-    const pan = this._computePan(pacerPos, playerPos, playerForward);
     const arp = this._currentChord?.arp || [62, 66, 69];
     const chimeNotes = [arp[0] + 12, arp[1] + 12, arp[2] + 12];
     chimeNotes.forEach((midi, i) => {
       const freq = midiToFreq(midi);
       const osc = this.ctx.createOscillator();
-      const panner = this.ctx.createStereoPanner();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.09);
-      panner.pan.value = pan;
       gain.gain.setValueAtTime(0.001, now + i * 0.09);
       gain.gain.linearRampToValueAtTime(0.075, now + i * 0.09 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.45);
-      osc.connect(panner).connect(gain).connect(this.natureBus);
+      osc.connect(gain).connect(this._beckonLevel);
       osc.start(now + i * 0.09);
       osc.stop(now + i * 0.09 + 0.5);
     });
@@ -884,9 +1062,59 @@ export class SoundscapeEngine {
     };
   }
 
+  _updateNatureMix(now, state) {
+    if (now < this._nextNatureAt) return;
+    this._nextNatureAt = now + 0.10; // 10Hz is enough for slow ambience changes.
+    const w = state?.biomeWeights || {};
+    const forest = w.x || 0, ridge = w.y || 0, creek = w.z || 0;
+    const barrens = w.barrens || 0, gorge = w.gorge || 0, meadow = w.meadow || 0;
+    const total = forest + ridge + creek + barrens + gorge + meadow;
+    const exposure = total > 0.01 ?
+      (forest * 0.68 + ridge * 1.18 + creek * 0.79 + barrens * 1.14 + gorge * 0.78 + meadow) / total : 1;
+    const wind = THREE.MathUtils.clamp(state?.windStrength ?? 1, 0, 2);
+    const windLevel = (0.12 + this._speedNorm * 0.12) * exposure * (0.75 + wind * 0.25);
+    this._windFilter.frequency.setTargetAtTime(300 + wind * 140 + this._speedNorm * 280 + (exposure - 1) * 120, now, 0.15);
+    this._windGain.gain.setTargetAtTime(Math.min(0.28, windLevel), now, 0.22);
+
+    // The path's material family is reflected in EQ, but the existing footstep
+    // event's bridge flag still selects the wood voice and bypasses dirt EQ.
+    const stepTint = total > 0.01 ?
+      (forest * -1.1 + ridge + creek * -2.5 + barrens * 2.5 + gorge * 0.7 - meadow * 1.8) / total : 0;
+    this._dirtStepEQ.gain.setTargetAtTime(stepTint, now, 0.18);
+
+    const isGorge = gorge > creek && gorge > 0.22;
+    const riverWeight = isGorge ? gorge : creek > 0.12 ? creek : 0;
+    this._creekGain.gain.setTargetAtTime(riverWeight * (isGorge ? 0.20 : 0.24), now, 0.32);
+
+    if (!state?.camera || !state.trailSpline?.getFrameAt || !Number.isFinite(state.trailS) || !this._riverPanner) return;
+    // Nearest river cross-section, using the same lateral bounds/heights as
+    // TerrainChunkManager's water strip; not a point attached to the player.
+    const frame = state.trailSpline.getFrameAt(state.trailS);
+    const lateral = isGorge ? (frame.isBridge ? -6.0 : -12.0) : (frame.isBridge ? 3.5 : 9.7);
+    this._riverSource.copy(frame.position).addScaledVector(frame.right, lateral);
+    this._riverSource.y = frame.position.y - (isGorge ? 11.4 : 0.48);
+    state.camera.getWorldPosition(this._ear);
+    state.camera.getWorldQuaternion(this._inverseHead).invert();
+    const { x, y, z } = this._riverRelative.subVectors(this._riverSource, this._ear).applyQuaternion(this._inverseHead);
+    const pan = this._riverPanner;
+    if (this._riverNative3d) {
+      if (pan.positionX) {
+        pan.positionX.setTargetAtTime(x, now, 0.08);
+        pan.positionY.setTargetAtTime(y, now, 0.08);
+        pan.positionZ.setTargetAtTime(z, now, 0.08);
+      } else pan.setPosition(x, y, z);
+    } else {
+      pan.pan?.setTargetAtTime(x / Math.max(0.01, Math.hypot(x, z)), now, 0.08);
+      const d = Math.min(64, Math.max(8, Math.hypot(x, y, z)));
+      this._riverDistance.gain.setTargetAtTime(8 / (8 + 0.3 * (d - 8)), now, 0.08);
+    }
+  }
+
   update(dt, state) {
-    const { speed = 0, windStrength = 1.0, biomeWeights = null } = state || {};
-    this._speedNorm = THREE.MathUtils.clamp(speed / CONFIG.LOCOMOTION.maxSpeed, 0, 1);
+    const { speed = 0 } = state || {};
+    const targetSpeed = THREE.MathUtils.clamp(speed / CONFIG.LOCOMOTION.maxSpeed, 0, 1);
+    const mixDt = THREE.MathUtils.clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+    this._speedNorm = THREE.MathUtils.lerp(this._speedNorm, targetSpeed, 1 - Math.exp(-mixDt / 0.22));
 
     this._beatPulse = Math.max(0, this._beatPulse - dt * 3.4);
     this._bassEnergy = Math.max(0, this._bassEnergy - dt * 4.0);
@@ -894,10 +1122,7 @@ export class SoundscapeEngine {
     if (!this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
 
-    this._windFilter.frequency.setTargetAtTime(320 + windStrength * 140 + this._speedNorm * 280, now, 0.15);
-    this._windGain.gain.setTargetAtTime(0.12 + this._speedNorm * 0.12, now, 0.15);
-
-    const creekW = biomeWeights ? Math.max(biomeWeights.z || 0, (biomeWeights.gorge || 0) * 0.55) : 0;
-    this._creekGain.gain.setTargetAtTime(creekW * 0.24, now, 0.25);
+    this._updatePacerRoute(now, state);
+    this._updateNatureMix(now, state);
   }
 }

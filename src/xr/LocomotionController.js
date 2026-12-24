@@ -13,6 +13,11 @@ export class LocomotionController {
     this.trailSpline = trailSpline;
     this.renderer = renderer;
     this.onPlayerStep = callbacks.onPlayerStep || null;
+    // Off unless the runner explicitly enables XR step feedback in the UI.
+    this.hapticsEnabled = false;
+    this._lastHapticTime = -Infinity;
+    this._nextHapticHand = 'left';
+    this._failedActuators = new WeakSet();
 
     this.s = 0;
     this.lateralOffset = 0;
@@ -377,6 +382,42 @@ export class LocomotionController {
     this._smoothedForwardXZ.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
   }
 
+  setHapticsEnabled(flag) {
+    this.hapticsEnabled = flag === true;
+    return this.hapticsEnabled;
+  }
+
+  _pulseXRStep(now, isBridge) {
+    if (!this.hapticsEnabled || !this.renderer.xr.isPresenting || now - this._lastHapticTime < 0.25) return;
+    const session = this.renderer.xr.getSession?.();
+    if (!session?.inputSources || (session.visibilityState && session.visibilityState !== 'visible')) return;
+    let selected = null, selectedHand = '';
+    for (const source of session.inputSources) {
+      const gp = source.gamepad;
+      if (!gp || gp.connected === false || source.hand) continue;
+      const primary = gp.hapticActuators?.[0];
+      const candidate = primary?.pulse && !this._failedActuators.has(primary) ? primary : gp.vibrationActuator;
+      if ((!candidate?.pulse && !candidate?.playEffect) || this._failedActuators.has(candidate)) continue;
+      if (!selected || source.handedness === this._nextHapticHand) {
+        selected = candidate;
+        selectedHand = source.handedness;
+      }
+    }
+    if (!selected) return;
+    this._lastHapticTime = now;
+    this._nextHapticHand = selectedHand === 'left' ? 'right' : 'left';
+    const strength = isBridge ? 0.16 : 0.10, duration = isBridge ? 18 : 12;
+    try {
+      // A single short pulse, alternate capable hands; no phone vibration
+      // fallback and no repeated failures when an API is exposed but blocked.
+      const result = typeof selected.pulse === 'function' ? selected.pulse(strength, duration)
+        : selected.playEffect('dual-rumble', { duration, strongMagnitude: 0, weakMagnitude: strength });
+      result?.catch?.(() => { this._failedActuators.add(selected); });
+    } catch {
+      this._failedActuators.add(selected);
+    }
+  }
+
   _detectXRJogBounce(dt, isBridge) {
     const cfg = CONFIG.LOCOMOTION;
     const hmdY = this.camera.position.y;
@@ -396,6 +437,7 @@ export class LocomotionController {
         this._cadenceHz = 2.0;
       }
       this._bounceEnergy = Math.min(1.0, this._bounceEnergy + 0.55);
+      this._pulseXRStep(now, isBridge);
       if (this.onPlayerStep) {
         this.onPlayerStep(isBridge ? 'wood' : 'dirt');
       }

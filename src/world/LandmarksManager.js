@@ -463,6 +463,8 @@ export class LandmarksManager {
 
     this.pool = [];
     this.activeSlots = new Map();
+    this.rank = 2;
+    this.lastVisibilityS = -Infinity;
     const poolSize = CONFIG.TRAIL.chunksAhead + CONFIG.TRAIL.chunksBehind + 3;
     for (let i = 0; i < poolSize; i++) {
       this.pool.push(this._createSlot());
@@ -474,7 +476,9 @@ export class LandmarksManager {
     m.count = 0;
     m.castShadow = castShadow;
     m.receiveShadow = receiveShadow;
-    m.frustumCulled = false;
+    m.frustumCulled = true;
+    m.visible = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(m);
     return m;
   }
@@ -501,7 +505,9 @@ export class LandmarksManager {
     };
   }
 
-  spawnChunk({ chunkIndex, startS, endS }) {
+  spawnChunk({ chunkIndex, startS, endS, seat }) {
+    const ground = seat || ((out,f,u,sink=0) => out.set(f.position.x + f.right.x*u,
+      f.position.y + this.trailSpline.getTerrainHeightOffset(f.s,u,f.biomeWeights) - sink, f.position.z + f.right.z*u));
     const slot = this.pool.pop();
     if (!slot) return;
     this.activeSlots.set(chunkIndex, slot);
@@ -541,7 +547,11 @@ export class LandmarksManager {
       }
     }
 
-    // 2. Tapered twisting 3D tree roots crossing diagonally from the mossy banks
+    // 2. Embed roots in the verges, aligned with the ground tangent plane.
+    // Avoid fence-like raised bars across the walkable single-track.
+    const lateral = new THREE.Vector3(), along = new THREE.Vector3(), normal = new THREE.Vector3();
+    const rootOrigin = new THREE.Vector3(), rootEnd = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0), yawQ = new THREE.Quaternion();
     for (let i = 0; i < 12; i++) {
       const vIdx = rand() < 0.55 ? 0 : 1;
       if (nRoot[vIdx] >= CAPS.rootPerVariant) continue;
@@ -552,12 +562,19 @@ export class LandmarksManager {
       if (rand() > density) continue;
 
       const side = rand() < 0.5 ? -1 : 1;
-      const lat = side * (0.45 + rand() * 1.15);
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, lat, f.biomeWeights);
-      const yaw = Math.atan2(-f.tangent.x, -f.tangent.z) + side * (0.35 + rand() * 0.95);
-      dummy.position.set(f.position.x + f.right.x * lat, y - 0.04, f.position.z + f.right.z * lat);
-      dummy.rotation.set(-f.pitch * 0.5, yaw, (rand() - 0.5) * 0.14);
-      dummy.scale.set(0.65 + rand() * 0.75, 0.65 + rand() * 0.45, 0.7 + rand() * 0.8);
+      const lat = side * (1.42 + rand() * 1.55);
+      const yaw = Math.atan2(-f.tangent.x, -f.tangent.z) + side * (1.00 + rand() * .50);
+      ground(rootOrigin, f, lat);
+      ground(lateral, f, lat + .26).sub(rootOrigin);
+      const ds = s + .32 < endS ? .32 : -.32;
+      ground(rootEnd, this.trailSpline.getFrameAt(s + ds), lat);
+      along.subVectors(rootEnd, rootOrigin).multiplyScalar(Math.sign(ds));
+      normal.crossVectors(lateral, along).normalize();
+      if (normal.lengthSq()<.9 || normal.y<.15) normal.copy(up);
+      dummy.position.copy(rootOrigin).addScaledVector(normal,-.064);
+      dummy.quaternion.setFromUnitVectors(up,normal).multiply(
+        yawQ.setFromAxisAngle(up,yaw + (rand()-.5)*.11));
+      dummy.scale.set(.53 + rand()*.48, .33 + rand()*.24, .55 + rand()*.50);
       dummy.updateMatrix();
       roots[vIdx].setMatrixAt(nRoot[vIdx]++, dummy.matrix);
     }
@@ -581,8 +598,7 @@ export class LandmarksManager {
         isCreek && side > 0
           ? 3.4 + rand() * 11.8 // Shoreline & partially submerged stream rocks in Moss Creek
           : side * (wGorge > 0.45 && side < 0 ? 1.5 + rand() * 1.1 : 1.85 + rand() * (12.5 + wBarrens * 9.0));
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.14, f.position.z + f.right.z * u);
+      ground(dummy.position, f, u, 0.14);
       dummy.rotation.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
       const bScale = 1.0 + wBarrens * 0.45;
       dummy.scale.set((0.55 + rand() * 1.05) * bScale, (0.45 + rand() * 0.68) * bScale, (0.55 + rand() * 1.05) * bScale);
@@ -610,10 +626,12 @@ export class LandmarksManager {
       if (nMega[vIdx] >= CAPS.megaBoulderPerVariant) continue;
       const side = wGorge > 0.4 ? 1 : rand() < 0.5 ? -1 : 1;
       const u = side * (wGorge > 0.4 ? 3.4 + rand() * 9.5 : 4.2 + rand() * (17.0 + wBarrens * 10.0));
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.75, f.position.z + f.right.z * u);
+      ground(dummy.position, f, u, 0.75);
       dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
-      const mBoost = 1.0 + wBarrens * 0.55;
+      // Keep nearby forest silhouettes secondary to the vertical tree corridor;
+      // preserve the large geological heroes and the silhouette of the Barrens.
+      const verge = f.biomeWeights.x * (1 - THREE.MathUtils.smoothstep(Math.abs(u), 5, 13));
+      const mBoost = (1.0 + wBarrens * 0.55) * (1 - .45 * verge);
       dummy.scale.set((2.5 + rand() * 3.0) * mBoost, (2.0 + rand() * 2.8) * mBoost, (2.3 + rand() * 2.8) * mBoost);
       dummy.updateMatrix();
 
@@ -637,8 +655,7 @@ export class LandmarksManager {
         for (const side of [-1, 1]) {
           if (nMonolith >= CAPS.monolith) break;
           const u = side * (3.8 + rand() * 2.6);
-          const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-          dummy.position.set(f.position.x + f.right.x * u, y - 0.8, f.position.z + f.right.z * u);
+          ground(dummy.position, f, u, 0.8);
           dummy.rotation.set((rand() - 0.5) * 0.16, rand() * Math.PI * 2, -side * (0.08 + rand() * 0.14));
           dummy.scale.set(1.8 + rand() * 1.1, 2.0 + rand() * 1.3, 1.7 + rand() * 1.0);
           dummy.updateMatrix();
@@ -650,8 +667,7 @@ export class LandmarksManager {
       } else if (wBarrens > 0.35 && rand() < 0.45) {
         const side = rand() < 0.5 ? -1 : 1;
         const u = side * (7.5 + rand() * 20.0);
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-        dummy.position.set(f.position.x + f.right.x * u, y - 0.9, f.position.z + f.right.z * u);
+        ground(dummy.position, f, u, 0.9);
         dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.22);
         dummy.scale.set(2.0 + rand() * 1.6, 2.2 + rand() * 1.8, 1.8 + rand() * 1.4);
         dummy.updateMatrix();
@@ -663,8 +679,7 @@ export class LandmarksManager {
         // Protruding cliff buttresses on BOTH right gorge wall (+3..+8m) AND left opposite canyon wall (-16..-29m)
         const isLeftWall = i % 2 === 1;
         const u = isLeftWall ? -(16.5 + rand() * 12.0) : 3.2 + rand() * 5.2;
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights) - 2.4;
-        dummy.position.set(f.position.x + f.right.x * u, y, f.position.z + f.right.z * u);
+        ground(dummy.position, f, u, 2.4);
         dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, isLeftWall ? -(0.08 + rand() * 0.14) : 0.10 + rand() * 0.16);
         const sBoost = isLeftWall ? 1.60 : 1.0;
         dummy.scale.set((1.9 + rand() * 1.4) * sBoost, (2.8 + rand() * 2.2) * sBoost, (1.8 + rand() * 1.4) * sBoost);
@@ -685,8 +700,7 @@ export class LandmarksManager {
       if (f.isBridge || f.biomeWeights.x + f.biomeWeights.z * 0.5 < 0.3) continue;
       const side = rand() < 0.5 ? -1 : 1;
       const u = side * (3.2 + rand() * 8.0);
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.06, f.position.z + f.right.z * u);
+      ground(dummy.position, f, u, 0.06);
       dummy.rotation.set(0, rand() * Math.PI, (rand() - 0.5) * 0.14);
       dummy.scale.setScalar(0.82 + rand() * 0.52);
       dummy.updateMatrix();
@@ -702,8 +716,7 @@ export class LandmarksManager {
       if (!f.isBridge && (f.biomeWeights.y > 0.25 || wBarrens > 0.25 || wGorge > 0.25 || (f.biomeWeights.x < 0.85 && f.biomeWeights.z < 0.85))) {
         const side = f.biomeWeights.y > 0.4 ? -1 : rand() < 0.5 ? -1 : 1;
         const u = side * (1.75 + rand() * 1.1);
-        const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-        dummy.position.set(f.position.x + f.right.x * u, y - 0.02, f.position.z + f.right.z * u);
+        ground(dummy.position, f, u, 0.02);
         dummy.rotation.set(0, rand() * Math.PI * 2, 0);
         dummy.scale.setScalar(0.85 + rand() * 0.45);
         dummy.updateMatrix();
@@ -723,8 +736,7 @@ export class LandmarksManager {
       const side = rand() < 0.5 ? -1 : 1;
       const u = side * (2.6 + rand() * 10.5);
       if (f.biomeWeights.z > 0.25 && u > 2.6 && u < 17.0) continue;
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.10, f.position.z + f.right.z * u);
+      ground(dummy.position, f, u, 0.10);
       dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
       dummy.scale.setScalar(0.75 + rand() * 0.65);
       dummy.updateMatrix();
@@ -752,10 +764,8 @@ export class LandmarksManager {
         if (nFencePost >= CAPS.fencePost || nFenceRail >= CAPS.fenceRail) continue;
 
         const u = side * 2.35;
-        const y0 = f0.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f0.biomeWeights);
-        const y1 = f1.position.y + this.trailSpline.getTerrainHeightOffset(s + fenceStep, u, f1.biomeWeights);
-        pA.set(f0.position.x + f0.right.x * u, y0, f0.position.z + f0.right.z * u);
-        pB.set(f1.position.x + f1.right.x * u, y1, f1.position.z + f1.right.z * u);
+        ground(pA, f0, u);
+        ground(pB, f1, u);
 
         // Plumb vertical post at pA (strictly upright along world +Y, never tilted by hill pitch)
         dummy.position.copy(pA);
@@ -797,8 +807,7 @@ export class LandmarksManager {
 
       const side = rand() < 0.5 ? -1 : 1;
       const u = side * (0.95 + rand() * 1.45);
-      const y = f.position.y + this.trailSpline.getTerrainHeightOffset(s, u, f.biomeWeights);
-      dummy.position.set(f.position.x + f.right.x * u, y - 0.015, f.position.z + f.right.z * u);
+      ground(dummy.position, f, u, 0.015);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       const pSc = 0.75 + rand() * 0.85;
       dummy.scale.set(pSc, pSc * (0.7 + rand() * 0.4), pSc);
@@ -825,10 +834,41 @@ export class LandmarksManager {
     slot.pebbles.count = nPebbles;
     slot.bridge.count = nBridge;
 
+    this.lastVisibilityS = -Infinity;
     for (const key of Object.keys(slot)) {
+      const m=slot[key];
+      m.userData.fullCount=m.count;
+      if (m.count) {
+        m.computeBoundingSphere(); // matrices are world positions, changed whenever a slot recycles
+        m.boundingSphere.radius += .12;
+      }
       slot[key].instanceMatrix.needsUpdate = true;
       if (slot[key].instanceColor) slot[key].instanceColor.needsUpdate = true;
       slot[key].visible = slot[key].count > 0;
+    }
+  }
+
+  setQuality(profile) {
+    this.rank=THREE.MathUtils.clamp(Math.round(profile?.rank ?? 2),0,3);
+    this.lastVisibilityS=-Infinity;
+  }
+
+  updateVisibility(playerS) {
+    if (Math.abs(playerS-this.lastVisibilityS)<.75) return;
+    this.lastVisibilityS=playerS;
+    const p=this.trailSpline.getFrameAt(playerS).position;
+    const near=[26,40,58,82][this.rank];
+    for (const slot of this.activeSlots.values()) {
+      for (const key of ['pebbles','root0','root1','log0','log1','boulder0','boulder1','boulder2']) {
+        const m=slot[key], sphere=m.boundingSphere;
+        if (!m.userData.fullCount || !sphere) continue;
+        const d=Math.max(0,p.distanceTo(sphere.center)-sphere.radius);
+        const horizon=key==='pebbles'?near:key.startsWith('root')?near*1.35:key.startsWith('log')?near*2.2:near*3.3;
+        const density=key.startsWith('root')?.56:1;
+        m.count=Math.round(m.userData.fullCount*density*(1-THREE.MathUtils.smoothstep(d,horizon*.67,horizon)));
+        m.visible=m.count>0;
+      }
+      // Bridges, fence continuity, monoliths, and skyline rocks are never density-thinned.
     }
   }
 

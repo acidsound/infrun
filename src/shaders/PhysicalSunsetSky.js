@@ -1,163 +1,112 @@
 import * as THREE from 'three';
+import { CLOUD_FIELD } from '../materials/CloudField.js';
 import { sharedUniforms } from './SharedUniforms.js';
 
-/**
- * Gritty, desaturated filmic golden-hour sunset sky dome (720m radius)
- * with soft natural atmospheric haze and misty alpine mountain silhouettes.
- */
+// Clear air and one bounded moving cloud deck; no external HDRI and no
+// per-frame cubemap update. Both the scene and its radiance capture use this dome.
 export class PhysicalSunsetSky {
   constructor() {
-    const geometry = new THREE.SphereGeometry(720, 64, 40);
     const material = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        uWindTime: sharedUniforms.uWindTime,
-        uSunDir: sharedUniforms.uSunDir,
-        uSunColor: sharedUniforms.uSunColor,
-        uHazeColor: sharedUniforms.uHazeColor,
-        uMeadowWeight: sharedUniforms.uMeadowWeight,
-        uIsXR: sharedUniforms.uIsXR,
+      name:'Sunset atmosphere',side:THREE.BackSide,depthWrite:false,fog:false,
+      uniforms:{
+        uWindTime:sharedUniforms.uWindTime,uSunDir:sharedUniforms.uSunDir,
+        uSunColor:sharedUniforms.uSunColor,uHazeColor:sharedUniforms.uHazeColor,
+        uMeadowWeight:sharedUniforms.uMeadowWeight,uIsXR:sharedUniforms.uIsXR,
+        uSkyRank:{value:1}
       },
-      vertexShader: /* glsl */ `
+      vertexShader:`
         varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
+        void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
       `,
-      fragmentShader: /* glsl */ `
-        uniform float uWindTime;
-        uniform vec3 uSunDir;
-        uniform vec3 uSunColor;
-        uniform vec3 uHazeColor;
-        uniform float uMeadowWeight;
-        uniform float uIsXR;
-
+      fragmentShader:`
+        uniform float uWindTime,uMeadowWeight,uIsXR,uSkyRank;
+        uniform vec3 uSunDir,uSunColor,uHazeColor;
         varying vec3 vDir;
-
-        float hash21(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
+        ${CLOUD_FIELD}
+        // Optical depth in scale heights, with horizon air mass bounded for a finite atmosphere.
+        float airMass(float y){return inversesqrt(max(y,0.)*max(y,0.)+.0036);}
+        vec3 daylight(vec3 d,vec3 s){
+          float mu=clamp(dot(d,s),-1.,1.), h=max(d.y,0.);
+          vec3 rayleigh=vec3(.063,.134,.246);
+          float aerosol=mix(.059,.038,uMeadowWeight);
+          vec3 extinction=rayleigh+vec3(aerosol);
+          vec3 T=exp(-extinction*airMass(h));
+          vec3 sunT=exp(-extinction*airMass(s.y)*.60);
+          float phaseR=.75*(1.+mu*mu);
+          float g=.77;
+          float phaseM=(1.-g*g)/pow(max(.04,1.+g*g-2.*g*mu),1.5);
+          vec3 source=(rayleigh*phaseR + vec3(aerosol*phaseM)) / extinction;
+          vec3 scatter=(1.-T)*source*sunT;
+          // Sky and lower haze supply the hemispherical base outside the single scatter term.
+          vec3 horizon=mix(vec3(.64,.41,.245),vec3(.69,.62,.49),uMeadowWeight);
+          vec3 high=mix(vec3(.05,.205,.32),vec3(.085,.29,.47),uMeadowWeight);
+          vec3 sky=mix(horizon,high,smoothstep(-.018,.40,d.y));
+          sky+=scatter*mix(.23,.42,smoothstep(.01,.38,h));
+          // Real angular solar radius (~0.27 deg), with an analytic pixel footprint for VR.
+          float theta=acos(mu);
+          float pixel=clamp(fwidth(theta),.0005,.008);
+          float disc=1.-smoothstep(.00465-pixel,.00465+pixel,theta);
+          return sky+sunT*disc*3.8;
         }
-
-        float noise2(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-            f.y
-          );
-        }
-
-        float fbm(vec2 p) {
-          float v = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 5; i++) {
-            v += a * noise2(p);
-            p = p * 2.02 + vec2(13.7, 29.3);
-            a *= 0.5;
+        void main(){
+          vec3 dir=normalize(vDir),sun=normalize(uSunDir); float y=dir.y;
+          vec3 sky=daylight(dir,sun);
+          if(y>.025 && uSkyRank>=1.){
+            // Infinite angular layer, metres cancel in this normalized representation.
+            float iy=1./max(.09,y);
+            vec2 base=cloudPoint(cameraPosition,dir,.5,uWindTime).xz;
+            float band=smoothstep(.025,.14,y)*(1.-smoothstep(.72,.98,y));
+            float forward=max(dot(dir,sun),0.);
+            vec3 belly=mix(vec3(.23,.265,.30),vec3(.39,.44,.48),uMeadowWeight);
+            vec3 rim=mix(vec3(.78,.76,.69),vec3(1.,.79,.56),pow(forward,3.));
+            if(uSkyRank>=3. && band>0.){
+              // Six samples through a finite thickness, with a sample toward the
+              // sun for local self-shadowing; not a full weather/froxel simulation.
+              float T=1.; vec3 ins=vec3(0.);
+              for(int i=0;i<6;++i){
+                float z=(float(i)+.5)/6.;
+                vec3 p=cloudPoint(cameraPosition,dir,z,uWindTime);
+                float rho=densityAt(p);
+                if(rho>.005){
+                  float shadow=densityAt(p+sun*vec3(.18,.38,.18));
+                  float a=1.-exp(-rho*min(iy,4.)*.58);
+                  ins+=T*a*mix(rim,belly,clamp(shadow*1.35+.18,0.,1.)); T*=1.-a;
+                }
+              }
+              sky=mix(sky,sky*T+ins,band*.85);
+            }else{
+              float shape=cloudShape(base);
+              float density=smoothstep(.52,.76,shape);
+              float lit=.65-.40*density;
+              if(uSkyRank>=2.) lit=clamp(.54+(shape-cloudShape(base+sun.xz*.19)) * 3.,.12,.93);
+              sky=mix(sky,mix(belly,rim,lit),density*band*.73);
+            }
           }
-          return v;
-        }
-
-        void main() {
-          vec3 dir = normalize(vDir);
-          float y = clamp(dir.y, -0.35, 1.0);
-          float h = clamp(y, 0.0, 1.0);
-
-          vec3 sunDir = normalize(uSunDir);
-          float sunCos = max(dot(dir, sunDir), 0.0);
-
-          // Balanced photographic golden-hour sky, lifting to bright airy late-afternoon blue in Sunlit Meadow
-          vec3 zenithCol = mix(vec3(0.025, 0.22, 0.48), vec3(0.08, 0.34, 0.66), uMeadowWeight);
-          vec3 midCol    = mix(vec3(0.14, 0.28, 0.42), vec3(0.30, 0.50, 0.68), uMeadowWeight);
-          vec3 horizCol  = mix(vec3(0.58, 0.30, 0.13), vec3(0.70, 0.58, 0.42), uMeadowWeight);
-
-          vec3 sky = mix(horizCol, midCol, smoothstep(0.0, 0.17, h));
-          sky = mix(sky, zenithCol, smoothstep(0.14, 0.46, h));
-
-          // Controlled solar glow & warm amber-gold sun disc (zero white blowout)
-          float mieWide = pow(sunCos, 10.0) * 0.12;
-          float mieTight = pow(sunCos, 42.0) * 0.22;
-          float sunDisc = smoothstep(0.9970, 0.9985, sunCos);
-          sky += vec3(0.88, 0.56, 0.28) * mieWide;
-          sky += vec3(0.98, 0.78, 0.48) * mieTight;
-          sky = mix(sky, vec3(1.32, 1.04, 0.68), sunDisc);
-
-          // Sculpted sunset clouds: cool slate-blue bellies with restrained golden-apricot rims
-          if (y > 0.025) {
-            vec2 cuv1 = dir.xz / (y + 0.18) * 1.15 + vec2(uWindTime * 0.005, uWindTime * 0.002);
-            vec2 cuv2 = dir.xz / (y + 0.28) * 2.10 - vec2(uWindTime * 0.003, uWindTime * 0.004);
-            float n1 = fbm(cuv1);
-            float n2 = fbm(cuv2);
-
-            float lowBand = smoothstep(0.44, 0.74, n1) * smoothstep(0.025, 0.12, y) * smoothstep(0.65, 0.22, y);
-            float highWisp = smoothstep(0.52, 0.80, n2) * smoothstep(0.12, 0.30, y) * smoothstep(0.92, 0.42, y) * 0.55;
-            float cloudMask = clamp(lowBand + highWisp * (1.0 - lowBand * 0.6), 0.0, 0.76);
-
-            vec3 cloudBelly = vec3(0.13, 0.16, 0.24);
-            vec3 cloudRim = mix(vec3(0.82, 0.72, 0.62), vec3(0.96, 0.76, 0.50), pow(sunCos, 1.8));
-            float rimWeight = smoothstep(0.42, 0.76, n1);
-            vec3 cloudCol = mix(cloudRim, cloudBelly, rimWeight * 0.78);
-
-            sky = mix(sky, cloudCol, cloudMask);
+          if (y<0.) sky=mix(sky,uHazeColor*.40,(1.-smoothstep(-.19,.01,y))*.76);
+          if(uIsXR>.5){
+            vec3 x=sky*.94;
+            sky=pow(clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.),vec3(1./2.2));
           }
-
-          // Soft misty alpine mountain silhouettes
-          float az = atan(dir.z, dir.x);
-          float r3 = 0.056 + 0.024 * sin(az * 3.0 + 0.5) + 0.012 * sin(az * 7.0 - 1.1) + 0.006 * noise2(vec2(az * 8.0, 1.0));
-          float r2 = 0.034 + 0.018 * sin(az * 4.0 + 2.1) + 0.009 * cos(az * 9.0 + 0.6);
-          float r1 = 0.016 + 0.010 * sin(az * 6.0 + 1.5) + 0.005 * cos(az * 13.0);
-
-          vec3 mistCol = mix(vec3(0.749, 0.553, 0.376), vec3(0.76, 0.78, 0.72), uMeadowWeight);
-          vec3 m3Col = mix(mistCol, vec3(0.68, 0.50, 0.36), 0.5);
-          vec3 m2Col = mix(mistCol * 0.74, vec3(0.42, 0.31, 0.23), 0.5);
-          vec3 m1Col = vec3(0.24, 0.18, 0.14);
-
-          if (y < r3 && y > -0.35) sky = mix(sky, m3Col, smoothstep(r3, r3 - 0.006, y) * 0.68);
-          if (y < r2 && y > -0.35) sky = mix(sky, m2Col, smoothstep(r2, r2 - 0.005, y) * 0.78);
-          if (y < r1 && y > -0.35) sky = mix(sky, m1Col, smoothstep(r1, r1 - 0.004, y) * 0.86);
-
-          if (y < 0.0) {
-            sky = mix(sky, mistCol * 0.55, smoothstep(0.0, -0.14, y));
-          }
-
-          // In WebXR, custom ShaderMaterial bypasses TiltShiftPostProcess ACES + sRGB gamma encoding;
-          // apply the exact same ACES (0.88 sky exposure) + gamma 2.2 so WebXR sky matches desktop's bright blue!
-          if (uIsXR > 0.5) {
-            vec3 x = sky * 0.90;
-            sky = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-            sky = pow(sky, vec3(1.0 / 2.2));
-          }
-          gl_FragColor = vec4(sky, 1.0);
-        }
-      `,
+          gl_FragColor=vec4(sky,1.);
+        }`
     });
-
-    this.mesh = new THREE.Mesh(geometry, material);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    this.mesh=new THREE.Mesh(new THREE.SphereGeometry(720,48,24),material);
+    this.mesh.frustumCulled=false;
+    // Render after opaque terrain and trees: hidden sky pixels do not run the cloud shader.
+    this.mesh.renderOrder=1000;
+    this._probe=null;
   }
-
-  bakeEnvironment(renderer) {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileCubemapShader();
-    const envScene = new THREE.Scene();
-    const cloneMesh = new THREE.Mesh(this.mesh.geometry, this.mesh.material);
-    envScene.add(cloneMesh);
-    const rt = pmrem.fromScene(envScene, 0.04);
-    pmrem.dispose();
-    return rt.texture;
+  setQuality(profile){this.mesh.material.uniforms.uSkyRank.value=THREE.MathUtils.clamp(profile?.rank??1,0,3);}
+  bakeEnvironment(renderer){
+    const pmrem=new THREE.PMREMGenerator(renderer), scene=new THREE.Scene();
+    const capture=new THREE.Mesh(this.mesh.geometry,this.mesh.material);
+    capture.scale.setScalar(.01); // radius 7.2 m, safely inside the cube camera's far plane
+    scene.add(capture);
+    const old=this._probe;
+    try{this._probe=pmrem.fromScene(scene,.015,.1,20);}
+    finally{pmrem.dispose();}
+    old?.dispose();
+    return this._probe.texture;
   }
-
-  update(cameraWorldPos) {
-    if (cameraWorldPos) {
-      this.mesh.position.copy(cameraWorldPos);
-    }
-  }
+  update(cameraWorldPos){if(cameraWorldPos)this.mesh.position.copy(cameraWorldPos);}
 }
